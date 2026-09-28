@@ -1,0 +1,45 @@
+# felek
+
+A runner for scheduled LLM skills that collects user feedback on each run so the skill can be refined over time.
+
+## Language
+
+**Skill**:
+A directory holding a `SKILL.md` (the instructions being refined), optional per-skill settings, and any helper files the user chooses (scripts in any language, data, etc.).
+_Avoid_: task, job, skill.py
+
+**Run**:
+One execution of a Skill by felek's own agent loop, bounded by a Budget.
+_Avoid_: job, execution, session
+
+**Budget**:
+The hard limits on a Run: number of LLM turns (calls) and total tokens. Exceeding either ends the Run.
+_Avoid_: quota, limit
+
+**Context**:
+Facts a Skill explicitly opts in to receive at the start of each Run (e.g. current date and time), declared by the Skill.
+_Avoid_: preamble, injection
+
+**Output**:
+The final message a Run delivers to the user.
+_Avoid_: report, result
+
+**Feedback**:
+The user's replies attached to one specific Run's Output.
+_Avoid_: note, reply, comment
+
+**Run history**:
+The record of a Skill's past Runs, with their Outputs and Feedback, kept inside the Skill. Deleting it resets what future Runs can see.
+_Avoid_: logs, archive
+
+**Messenger**:
+An external messaging integration that carries Outputs to the user and Feedback back (e.g. Telegram).
+_Avoid_: channel, provider, integration
+
+**Channel**:
+A Skill's own space inside a Messenger (in Telegram, a forum topic). Exactly one Channel per Skill, never shared.
+_Avoid_: topic, chat
+
+**Skills directory**:
+The configurable root folder that contains all Skills.
+_Avoid_: vault

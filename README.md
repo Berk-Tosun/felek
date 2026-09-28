@@ -1,0 +1,134 @@
+# felek - Tame your personal assistant for recurring tasks
+
+## Motivation
+
+Personal agent servers are doing too much. LLMs are all about feedback. To make good use of them, you have to keep them under control and have good, detailed instructions. That is it. However, no one can perfectly describe a skill the first time; it requires iterations.
+
+felek is a skill runner that allows you to continuously improve your agentic skills. While using your skills, you refine them until they do exactly what you want.
+
+Refining skills is straightforward in a development environment and no tooling is required; felek is designed to tackle scheduled, async tasks. It is complementary to agent harnesses like Claude Code, not a replacement: you write skills there, felek runs them on a schedule and collects your feedback.
+
+## Example (Get Started)
+
+I want to set a tracker to catch concerts in my area.
+
+**On my laptop**:
+
+I create a new skill which describes that I like rock music and prefer to go to concerts on Fridays. With the help of Claude Code, I create a supplementary Python script as well; it scrapes a website I have been manually checking for events.
+
+```
+track-concerts/
+  SKILL.md
+  scraper.py
+```
+
+**On my home server**:
+1. Transfer the newly created files to the home server (best to have a computer running 24/7 for scheduled tasks, not necessary)
+2. Install felek
+3. Set up LLM access and Telegram
+4. Add `track-concerts/felek/config.yaml`:
+   ```yaml
+   schedule: "0 8 * * *"
+   budget: { max_calls: 5 }
+   tools: [exec]
+   context: [datetime]
+   network: true
+   ```
+5. Run `felek serve`
+
+**On my mobile**:
+1. Every day I receive my report in Telegram, in the `track-concerts` topic
+2. I can reply to it as feedback. felek does not reply but listens and records
+
+Day 1:
+> felek: ...Eminem will be in your city on 25th September, Friday....
+>
+> me: That is great, I love Eminem.
+
+Initially, I told it I like rock music only. However, it is not that simple; I take this as an opportunity to inform my assistant further on my preferences.
+
+...
+
+Day 8:
+> felek: ...Iron Maiden will perform close to you, in Paris, on 16th October, Friday...
+>
+> me: I cannot easily travel to Paris on Fridays. For my favourite bands, if the trip is longer than 2 hours check whether they perform on Saturday, too.
+
+Life is complex, the simple assumptions I have are not known to the LLM. Luckily, describing it once in a clean manner is often sufficient. Perhaps I can plan for Friday but Saturday will be preferable in this case.
+
+**Back on my laptop**:
+
+felek has been collecting my runs and feedback for many days now:
+```
+track-concerts/
+  SKILL.md
+  scraper.py
+  felek/
+    config.yaml
+    channel.yaml
+    runs/
+      20260901-0800/
+        output.md
+        feedback.md
+        agent.log
+        run.yaml
+      ...
+      20260909-0800/
+```
+I have the complete history of agent runs and my feedback. I can go and inspect these files. Or preferably, simply call Claude Code: "Refine track-concerts skill, see my feedback to the outputs in felek/runs." I will quickly review it... and I have an improved skill now, it will fit me better. As the last step, I delete `felek/runs/`, no need to keep them - any valuable information is integrated into the skill itself.
+
+That is the end of the first iteration loop. I have actively used the skill and simultaneously improved it in an async way. This was a simplified example; felek can do more, see full documentation.
+
+## Layout - felek is modular
+
+A skill is just a folder. felek keeps everything it owns in a `felek/` subfolder, so the skill stays portable: any harness can use it, and deleting `felek/` makes it a plain skill again.
+
+```
+~/.config/felek/config.yaml      # skills_dir, llm, telegram, defaults, sandbox
+
+<skills_dir>/track-concerts/
+  SKILL.md  scraper.py  ...      # the portable skill, any helper files
+  felek/                         # felek's part, removable
+    config.yaml                  # schedule, budget, tools, context, network, env
+    channel.yaml                 # managed by felek: Topic id
+    runs/20261118-0800/
+      output.md                  # exactly what was delivered
+      feedback.md                # your replies
+      agent.log                  # full prompt and transcript
+      run.yaml                   # status, usage, trigger
+```
+
+Every file is plain text. No database, no hidden state. Secrets live in environment variables only; configs refer to them by name.
+
+## Features
+- Minimal
+  - Single Go executable, <30 MB
+  - Light on hardware: <100 MB RAM
+  - No database, no hidden state, only human-readable text files
+  - Easy and fast to set up
+  - Works with any OpenAI-compatible API, hosted or local
+- Sandboxed execution
+- You are in complete control, no hidden operations
+- Every run sends exactly one message: the output, or why it failed
+
+## cli
+```
+felek serve           # run schedules, collect feedback
+felek ls              # skills, schedules, next run, last status, config errors
+felek run <skill>     # run now, delivered like a scheduled run
+```
+Copy paste result of felek --help
+
+## yaml format specification
+Describe in detail with one good example.
+
+## The Name - felek
+
+> Açmadı gönlüm felek tâ bağrumı kan etmedi\
+> Kalmadı hurrem meni tâ zâr ü giryân etmedi
+>
+> Fuzuli
+
+In Ottoman and Islamic cosmology, felek refers to the concentric, revolving spheres of the heavens. Because these spheres rotate with absolute mathematical precision, the felek was viewed as the primary hardware running the cosmic clock. Every tick of time, every day passed, and every event that occurred was "logged" by a full or partial revolution of the wheel. To look at a historical timeline was to look at the continuous, sequential output log of the felek's rotation.
+
+Felek is often personified in Turkish folklore and literature as an unpredictable, sometimes cruel force that controls human luck. However the challenges are not for being beaten down; it’s about earning the ultimate maturity and resilience.
