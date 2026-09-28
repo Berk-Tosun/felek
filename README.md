@@ -111,16 +111,71 @@ Every file is plain text. No database, no hidden state. Secrets live in environm
 - You are in complete control, no hidden operations
 - Every run sends exactly one message: the output, or why it failed
 
-## cli
+## CLI
 ```
-felek serve           # run schedules, collect feedback
-felek ls              # skills, schedules, next run, last status, config errors
-felek run <skill>     # run now, delivered like a scheduled run
-```
-Copy paste result of felek --help
+felek - tame your personal assistant for recurring tasks
 
-## yaml format specification
-Describe in detail with one good example.
+Usage:
+  felek [--config <path>] <command>
+
+Commands:
+  serve          run schedules, collect feedback
+  ls             list skills, schedule, next run, last status, config errors
+  run <skill>    run now, delivered like a scheduled run
+
+Flags:
+  --config <path>  global config (default ~/.config/felek/config.yaml)
+  --version        print the version
+```
+
+Install: `go install github.com/Berk-Tosun/felek@latest` (Go 1.27+). Linux needs `bwrap` (package `bubblewrap`) for the sandbox.
+
+## Configuration
+
+Unknown keys are errors, so typos show up in `felek ls` instead of being silently ignored.
+
+### Global: `~/.config/felek/config.yaml`
+
+```yaml
+skills_dir: ~/skills               # every folder in it with a SKILL.md is a skill; relative paths are relative to this file
+
+llm:                               # any OpenAI-compatible Chat Completions API
+  base_url: https://openrouter.ai/api/v1
+  model: anthropic/claude-sonnet-5
+  api_key_env: OPENROUTER_API_KEY  # name of the env var holding the key, never the key itself
+
+telegram:
+  token_env: TELEGRAM_BOT_TOKEN    # name of the env var holding the bot token
+  chat_id: -1001234567890          # a private group with Topics enabled
+
+sandbox: true                      # default; `false` runs exec unsandboxed, recorded in run.yaml and flagged by `felek ls`
+
+defaults:                          # any per-skill setting below; a skill's own config wins
+  budget: { max_calls: 10, max_tokens: 100000 }
+  tools: [read_file]
+```
+
+Telegram setup: create a group, enable Topics, add the bot (from @BotFather) and make it an admin with "Manage Topics". felek creates one topic per skill on first delivery. To find `chat_id`, send a message in the group and open `https://api.telegram.org/bot<token>/getUpdates`.
+
+### Per skill: `<skill>/felek/config.yaml`
+
+Optional. Without it the skill uses the defaults and runs only via `felek run`.
+
+```yaml
+schedule: "0 8 * * 5"     # cron, local time: 5 fields, or @daily / @hourly / ...; omit for manual-only
+budget:
+  max_calls: 5            # LLM calls per run (default 10)
+  max_tokens: 50000       # total tokens per run (default 100000)
+tools: [read_file, exec]  # read_file: read files / list dirs in the skill dir
+                          # exec: `sh -c <command>` in the skill dir, sandboxed, 2 min timeout
+context: [datetime]       # facts added to the prompt; datetime = current local date and time
+network: true             # network access for exec (default false)
+env: [SCRAPER_API_KEY]    # env vars passed to exec; their values are redacted from agent.log, output.md and messages
+```
+
+Each setting replaces the default as a whole (`tools: []` means no tools), except `budget`, which is merged key by key.
+
+A run that exceeds its budget ends and reports `❌ <skill> failed: budget exceeded: ...`. A final answer is always delivered, even if the call that produced it crossed `max_tokens`.
 
 ## The Name - felek
 
@@ -132,3 +187,7 @@ Describe in detail with one good example.
 In Ottoman and Islamic cosmology, felek refers to the concentric, revolving spheres of the heavens. Because these spheres rotate with absolute mathematical precision, the felek was viewed as the primary hardware running the cosmic clock. Every tick of time, every day passed, and every event that occurred was "logged" by a full or partial revolution of the wheel. To look at a historical timeline was to look at the continuous, sequential output log of the felek's rotation.
 
 Felek is often personified in Turkish folklore and literature as an unpredictable, sometimes cruel force that controls human luck. However the challenges are not for being beaten down; it’s about earning the ultimate maturity and resilience.
+
+## License
+
+[MIT](LICENSE)
