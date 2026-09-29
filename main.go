@@ -138,7 +138,7 @@ func cmdRun(configPath, name string, stdout, stderr io.Writer) error {
 	if out, err := os.ReadFile(filepath.Join(run.Dir, "output.md")); err == nil {
 		fmt.Fprintf(stdout, "%s\n", out)
 	}
-	fmt.Fprintf(stderr, "\n%s: %s · %d calls · %d tokens\n", run.Dir, rec.Status, rec.Usage.Calls, rec.Usage.TotalTokens)
+	fmt.Fprintf(stderr, "\n%s: %s · %d tokens\n", run.Dir, rec.Status, rec.Usage.TotalTokens)
 	if rec.DeliveryError != "" {
 		return fmt.Errorf("delivery failed: %s", rec.DeliveryError)
 	}

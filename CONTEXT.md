@@ -9,12 +9,12 @@ A directory holding a `SKILL.md` (the instructions being refined), optional per-
 _Avoid_: task, job, skill.py
 
 **Run**:
-One execution of a Skill by felek's own agent loop, bounded by a Budget.
+One execution of a Skill: its Scripts run, then one LLM call produces the Output.
 _Avoid_: job, execution, session
 
-**Budget**:
-The hard limits on a Run: number of LLM turns (calls) and total tokens. Exceeding either ends the Run.
-_Avoid_: quota, limit
+**Script**:
+A command a Skill declares to run, sandboxed, before the LLM call; its stdout is given to the model. Scripts are expected to be mature: one that fails fails the Run.
+_Avoid_: tool, hook, pre-step
 
 **Context**:
 Facts a Skill explicitly opts in to receive at the start of each Run (e.g. current date and time), declared by the Skill.

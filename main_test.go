@@ -30,13 +30,13 @@ telegram: {token_env: T, chat_id: -100}
 	skills := filepath.Join(root, "skills")
 
 	writeFile(t, filepath.Join(skills, "concerts", "SKILL.md"), "x")
-	writeFile(t, filepath.Join(skills, "concerts", "felek", "config.yaml"), "schedule: \"0 8 * * *\"\ntools: [exec]\n")
+	writeFile(t, filepath.Join(skills, "concerts", "felek", "config.yaml"), "schedule: \"0 8 * * *\"\nscripts: [python scraper.py]\n")
 	s := skill.Skill{Name: "concerts", Dir: filepath.Join(skills, "concerts")}
 	run, _ := s.NewRun(time.Date(2026, 9, 27, 8, 0, 0, 0, time.Local))
 	run.SetRecord(skill.Record{Status: skill.StatusFailed})
 
 	writeFile(t, filepath.Join(skills, "broken", "SKILL.md"), "x")
-	writeFile(t, filepath.Join(skills, "broken", "felek", "config.yaml"), "tools: [browser]\n")
+	writeFile(t, filepath.Join(skills, "broken", "felek", "config.yaml"), "context: [weather]\n")
 
 	writeFile(t, filepath.Join(skills, "manual", "SKILL.md"), "x")
 	m := skill.Skill{Name: "manual", Dir: filepath.Join(skills, "manual")}
@@ -58,8 +58,8 @@ func TestLs(t *testing.T) {
 		t.Fatalf("unexpected output:\n%s", got)
 	}
 	checks := map[int][]string{
-		2: {"broken", "CONFIG ERROR", `unknown tool "browser"`},
-		3: {"concerts", "0 8 * * *", "2026-09-29 08:00", "20260927-0800", "failed", "UNSANDBOXED exec"},
+		2: {"broken", "CONFIG ERROR", `unknown context "weather"`},
+		3: {"concerts", "0 8 * * *", "2026-09-29 08:00", "20260927-0800", "failed", "UNSANDBOXED scripts"},
 		4: {"manual", "20260927-0900", "interrupted", "manual only"},
 	}
 	for i, wants := range checks {

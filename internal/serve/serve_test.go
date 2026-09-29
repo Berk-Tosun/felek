@@ -1,9 +1,6 @@
 package serve
 
 import (
-	"context"
-	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,7 +45,12 @@ func TestDue(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Due(scheds, tc.last, tc.now)
+			var got []string
+			for name, sched := range scheds {
+				if Due(sched, tc.last, tc.now) {
+					got = append(got, name)
+				}
+			}
 			slices.Sort(got)
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("Due = %v, want %v", got, tc.want)
@@ -57,7 +59,7 @@ func TestDue(t *testing.T) {
 	}
 }
 
-func feedbackState(t *testing.T) (*State, skill.Skill, []skill.Run) {
+func feedbackState(t *testing.T) ([]skill.Skill, []skill.Run) {
 	t.Helper()
 	root := t.TempDir()
 	var skills []skill.Skill
@@ -74,8 +76,7 @@ func feedbackState(t *testing.T) (*State, skill.Skill, []skill.Run) {
 	r1.SetRecord(skill.Record{Messages: []int64{10, 11}})
 	r2, _ := s.NewRun(time.Date(2026, 9, 2, 8, 0, 0, 0, time.Local))
 	r2.SetRecord(skill.Record{Messages: []int64{20}})
-	st := &State{Global: &config.Global{Telegram: config.Telegram{ChatID: -100}}, Skills: skills}
-	return st, s, []skill.Run{r1, r2}
+	return skills, []skill.Run{r1, r2}
 }
 
 func msg(thread, replyTo int64, text string) *telegram.Message {
@@ -97,8 +98,8 @@ func feedback(t *testing.T, r skill.Run) string {
 
 func TestRecordFeedback(t *testing.T) {
 	t.Run("reply attaches to that run", func(t *testing.T) {
-		st, _, runs := feedbackState(t)
-		if err := Record(st, msg(100, 11, "I love Eminem.")); err != nil {
+		skills, runs := feedbackState(t)
+		if err := Record(-100, skills, msg(100, 11, "I love Eminem.")); err != nil {
 			t.Fatal(err)
 		}
 		if got := feedback(t, runs[0]); got != "## 2026-09-02 09:30\nI love Eminem.\n\n" {
@@ -110,11 +111,11 @@ func TestRecordFeedback(t *testing.T) {
 	})
 
 	t.Run("plain message attaches to latest run", func(t *testing.T) {
-		st, _, runs := feedbackState(t)
+		skills, runs := feedbackState(t)
 		// A plain topic message replies to the topic's creation message (id == thread id).
-		Record(st, msg(100, 100, "plain"))
-		Record(st, msg(100, 0, "no reply field"))
-		Record(st, msg(100, 5555, "reply to something else"))
+		Record(-100, skills, msg(100, 100, "plain"))
+		Record(-100, skills, msg(100, 0, "no reply field"))
+		Record(-100, skills, msg(100, 5555, "reply to something else"))
 		got := feedback(t, runs[1])
 		for _, want := range []string{"plain", "no reply field", "reply to something else"} {
 			if !strings.Contains(got, want) {
@@ -124,13 +125,13 @@ func TestRecordFeedback(t *testing.T) {
 	})
 
 	t.Run("ignored messages", func(t *testing.T) {
-		st, _, runs := feedbackState(t)
+		skills, runs := feedbackState(t)
 		other := msg(100, 0, "x")
 		other.Chat.ID = -999
 		general := msg(0, 0, "x")
 		general.IsTopicMessage = false
 		for _, m := range []*telegram.Message{other, general} {
-			if err := Record(st, m); err != nil {
+			if err := Record(-100, skills, m); err != nil {
 				t.Errorf("unexpected error %v", err)
 			}
 		}
@@ -140,70 +141,15 @@ func TestRecordFeedback(t *testing.T) {
 	})
 
 	t.Run("errors", func(t *testing.T) {
-		st, _, _ := feedbackState(t)
-		if err := Record(st, msg(100, 0, "")); err == nil {
+		skills, _ := feedbackState(t)
+		if err := Record(-100, skills, msg(100, 0, "")); err == nil {
 			t.Error("non-text message must report an error")
 		}
-		if err := Record(st, msg(777, 0, "x")); err == nil {
+		if err := Record(-100, skills, msg(777, 0, "x")); err == nil {
 			t.Error("unknown topic must report an error")
 		}
-		if err := Record(st, msg(101, 0, "x")); err == nil {
+		if err := Record(-100, skills, msg(101, 0, "x")); err == nil {
 			t.Error("skill without runs must report an error")
 		}
 	})
-}
-
-func TestWatchReloads(t *testing.T) {
-	root := t.TempDir()
-	skills := filepath.Join(root, "skills")
-	os.MkdirAll(skills, 0o755)
-	cfgPath := filepath.Join(root, "config.yaml")
-	os.WriteFile(cfgPath, []byte(`
-skills_dir: skills
-llm: {base_url: http://x/v1, model: m, api_key_env: FELEK_TEST_LLM}
-telegram: {token_env: FELEK_TEST_TG, chat_id: -100}
-`), 0o644)
-	t.Setenv("FELEK_TEST_LLM", "k")
-	t.Setenv("FELEK_TEST_TG", "t")
-
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv, err := New(cfgPath, log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go srv.watch(ctx)
-	time.Sleep(100 * time.Millisecond)
-
-	eventually := func(what string, ok func(*State) bool) {
-		t.Helper()
-		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
-			if ok(srv.current()) {
-				return
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		t.Fatalf("timed out waiting for: %s", what)
-	}
-
-	// New skill appears.
-	dir := filepath.Join(skills, "concerts")
-	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("x"), 0o644)
-	eventually("skill discovered", func(st *State) bool { return len(st.Skills) == 1 })
-
-	// Its felek/config.yaml gains a schedule.
-	os.MkdirAll(filepath.Join(dir, "felek"), 0o755)
-	time.Sleep(debounce + 100*time.Millisecond) // let the felek/ dir be watched
-	os.WriteFile(filepath.Join(dir, "felek", "config.yaml"), []byte(`schedule: "0 8 * * *"`), 0o644)
-	eventually("skill scheduled", func(st *State) bool { return st.Schedules["concerts"] != nil })
-
-	// A broken global config keeps the previous state.
-	os.WriteFile(cfgPath, []byte("nonsense: ["), 0o644)
-	time.Sleep(debounce + 200*time.Millisecond)
-	if srv.current().Schedules["concerts"] == nil {
-		t.Error("broken config must not replace the loaded one")
-	}
 }

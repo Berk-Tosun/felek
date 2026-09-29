@@ -14,33 +14,8 @@ import (
 
 // Message is one chat message.
 type Message struct {
-	Role       string     `json:"role"`
-	Content    string     `json:"content"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
-}
-
-// ToolCall is the model asking to call a tool.
-type ToolCall struct {
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	Function struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"function"`
-}
-
-// Tool declares a function the model may call.
-type Tool struct {
-	Type     string   `json:"type"`
-	Function Function `json:"function"`
-}
-
-// Function is a tool's name, description and JSON Schema parameters.
-type Function struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Parameters  json.RawMessage `json:"parameters"`
+	Role    string `json:"role"`
+	Content string `json:"content"`
 }
 
 // Usage is the token count of one call.
@@ -74,7 +49,6 @@ func New(baseURL, model, apiKey string) *Client {
 type request struct {
 	Model    string    `json:"model"`
 	Messages []Message `json:"messages"`
-	Tools    []Tool    `json:"tools,omitempty"`
 }
 
 type response struct {
@@ -90,10 +64,10 @@ type apiError struct {
 }
 
 // Chat sends the conversation and returns the model's reply.
-func (c *Client) Chat(ctx context.Context, msgs []Message, tools []Tool) (Message, Usage, error) {
-	body, err := json.Marshal(request{Model: c.Model, Messages: msgs, Tools: tools})
+func (c *Client) Chat(ctx context.Context, msgs []Message) (string, Usage, error) {
+	body, err := json.Marshal(request{Model: c.Model, Messages: msgs})
 	if err != nil {
-		return Message{}, Usage{}, err
+		return "", Usage{}, err
 	}
 	for attempt := 0; ; attempt++ {
 		msg, usage, retry, err := c.do(ctx, body)
@@ -102,16 +76,16 @@ func (c *Client) Chat(ctx context.Context, msgs []Message, tools []Tool) (Messag
 		}
 		select {
 		case <-ctx.Done():
-			return Message{}, Usage{}, ctx.Err()
+			return "", Usage{}, ctx.Err()
 		case <-time.After(c.Backoff[attempt]):
 		}
 	}
 }
 
-func (c *Client) do(ctx context.Context, body []byte) (msg Message, usage Usage, retry bool, err error) {
+func (c *Client) do(ctx context.Context, body []byte) (reply string, usage Usage, retry bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return Message{}, Usage{}, false, err
+		return "", Usage{}, false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if c.APIKey != "" {
@@ -119,12 +93,12 @@ func (c *Client) do(ctx context.Context, body []byte) (msg Message, usage Usage,
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return Message{}, Usage{}, ctx.Err() == nil, fmt.Errorf("llm: %w", err)
+		return "", Usage{}, ctx.Err() == nil, fmt.Errorf("llm: %w", err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
-		return Message{}, Usage{}, true, fmt.Errorf("llm: reading response: %w", err)
+		return "", Usage{}, true, fmt.Errorf("llm: reading response: %w", err)
 	}
 
 	var r response
@@ -135,18 +109,18 @@ func (c *Client) do(ctx context.Context, body []byte) (msg Message, usage Usage,
 			detail = r.Error.Message
 		}
 		retry := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
-		return Message{}, Usage{}, retry, fmt.Errorf("llm: %s: %s", resp.Status, truncate(detail, 500))
+		return "", Usage{}, retry, fmt.Errorf("llm: %s: %s", resp.Status, truncate(detail, 500))
 	}
 	if jsonErr != nil {
-		return Message{}, Usage{}, false, fmt.Errorf("llm: decoding response: %w", jsonErr)
+		return "", Usage{}, false, fmt.Errorf("llm: decoding response: %w", jsonErr)
 	}
 	if r.Error != nil {
-		return Message{}, Usage{}, false, fmt.Errorf("llm: %s", r.Error.Message)
+		return "", Usage{}, false, fmt.Errorf("llm: %s", r.Error.Message)
 	}
 	if len(r.Choices) == 0 {
-		return Message{}, Usage{}, false, fmt.Errorf("llm: response has no choices")
+		return "", Usage{}, false, fmt.Errorf("llm: response has no choices")
 	}
-	return r.Choices[0].Message, r.Usage, false, nil
+	return r.Choices[0].Message.Content, r.Usage, false, nil
 }
 
 func truncate(s string, n int) string {
