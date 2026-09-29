@@ -31,11 +31,13 @@ type Spec struct {
 	Env     []string // KEY=VALUE pairs passed through, besides PATH, HOME and LANG
 }
 
-// Result of one command.
+// Result of one command. Each stream is cut at the output limit.
 type Result struct {
-	Output   string // stdout and stderr interleaved, truncated to the output limit
-	ExitCode int
-	TimedOut bool
+	Stdout    string
+	Stderr    string
+	Truncated bool // stdout exceeded the output limit
+	ExitCode  int
+	TimedOut  bool
 }
 
 // Available reports whether bwrap can be used.
@@ -47,7 +49,7 @@ func Available() error {
 }
 
 // Run executes command with `sh -c`, killing it and its children after timeout.
-// Output beyond maxOutput bytes is dropped.
+// Output beyond maxOutput bytes per stream is dropped.
 func Run(ctx context.Context, spec Spec, command string, timeout time.Duration, maxOutput int) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -59,15 +61,20 @@ func Run(ctx context.Context, spec Spec, command string, timeout time.Duration, 
 	cmd.Dir = spec.Dir
 	cmd.Env = append([]string{"PATH=" + Path, "HOME=/tmp", "LANG=C.UTF-8"}, spec.Env...)
 	cmd.Stdin = nil
-	out := &capped{max: maxOutput}
-	cmd.Stdout, cmd.Stderr = out, out
+	stdout, stderr := &capped{max: maxOutput}, &capped{max: maxOutput}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	// Own process group, so a timeout kills the whole tree, not just sh.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
 
 	err := cmd.Run()
-	res := Result{Output: out.String(), TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
+	res := Result{
+		Stdout:    stdout.String(),
+		Stderr:    stderr.String(),
+		Truncated: stdout.truncated,
+		TimedOut:  errors.Is(ctx.Err(), context.DeadlineExceeded),
+	}
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
@@ -104,7 +111,7 @@ func bwrapArgs(spec Spec) []string {
 	)
 }
 
-// capped keeps the first max bytes. exec.Cmd serializes writes when Stdout == Stderr.
+// capped keeps the first max bytes.
 type capped struct {
 	buf       bytes.Buffer
 	max       int

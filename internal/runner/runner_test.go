@@ -15,22 +15,19 @@ import (
 )
 
 type fakeLLM struct {
-	replies []llm.Message
-	err     error
-	system  string
+	reply  string
+	err    error
+	calls  int
+	system string
 }
 
-func (f *fakeLLM) Chat(_ context.Context, msgs []llm.Message, _ []llm.Tool) (llm.Message, llm.Usage, error) {
+func (f *fakeLLM) Chat(_ context.Context, msgs []llm.Message) (string, llm.Usage, error) {
+	f.calls++
 	f.system = msgs[0].Content
 	if f.err != nil {
-		return llm.Message{}, llm.Usage{}, f.err
+		return "", llm.Usage{}, f.err
 	}
-	if len(f.replies) == 0 {
-		return llm.Message{}, llm.Usage{}, errors.New("no more replies")
-	}
-	r := f.replies[0]
-	f.replies = f.replies[1:]
-	return r, llm.Usage{PromptTokens: 7, CompletionTokens: 3, TotalTokens: 10}, nil
+	return f.reply, llm.Usage{PromptTokens: 7, CompletionTokens: 3, TotalTokens: 10}, nil
 }
 
 type fakeMessenger struct {
@@ -53,9 +50,8 @@ func setup(t *testing.T, skillConfig string) (*Runner, *fakeLLM, *fakeMessenger,
 	os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("Find rock concerts.\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "felek", "config.yaml"), []byte(skillConfig), 0o644)
 	llmFake, msg := &fakeLLM{}, &fakeMessenger{}
-	off := false
 	r := &Runner{
-		Global:    &config.Global{LLM: config.LLM{Model: "test-model"}, Sandbox: &off},
+		Global:    &config.Global{LLM: config.LLM{Model: "test-model"}},
 		LLM:       llmFake,
 		Messenger: msg,
 		Now:       func() time.Time { return time.Date(2026, 9, 25, 8, 0, 0, 0, time.UTC) },
@@ -73,14 +69,9 @@ func read(t *testing.T, path string) string {
 }
 
 func TestRunOK(t *testing.T) {
-	r, l, m, s := setup(t, "tools: [exec]\ncontext: [datetime]\nenv: [FELEK_TEST_KEY]\n")
+	r, l, m, s := setup(t, "scripts: [\"echo key=$FELEK_TEST_KEY\", \"echo noise >&2\", \"true\"]\ncontext: [datetime]\nenv: [FELEK_TEST_KEY]\n")
 	t.Setenv("FELEK_TEST_KEY", "sk-supersecret")
-	tc := llm.ToolCall{ID: "1", Type: "function"}
-	tc.Function.Name, tc.Function.Arguments = "exec", `{"command":"echo key=$FELEK_TEST_KEY"}`
-	l.replies = []llm.Message{
-		{Role: "assistant", ToolCalls: []llm.ToolCall{tc}},
-		{Role: "assistant", Content: "Iron Maiden on Friday. Your key is sk-supersecret"},
-	}
+	l.reply = "Iron Maiden on Friday. Your key is sk-supersecret"
 
 	run, rec, err := r.Run(context.Background(), s, TriggerManual)
 	if err != nil {
@@ -98,20 +89,32 @@ func TestRunOK(t *testing.T) {
 		t.Errorf("delivered = %q", m.sent)
 	}
 
+	for _, s := range []string{
+		`<script-output command="echo key=$FELEK_TEST_KEY">` + "\nkey=[REDACTED:FELEK_TEST_KEY]\n</script-output>",
+		`<script-output command="echo noise >&2">` + "\n(no output)\n</script-output>",
+	} {
+		if !strings.Contains(l.system, s) {
+			t.Errorf("prompt lacks %q:\n%s", s, l.system)
+		}
+	}
+	if strings.Contains(l.system, "\nnoise\n") {
+		t.Error("stderr must not reach the prompt")
+	}
+
 	log := read(t, run.LogPath())
 	if strings.Contains(log, "sk-supersecret") {
-		t.Error("agent.log leaks the secret")
+		t.Error("run.log leaks the secret")
 	}
-	for _, s := range []string{"Find rock concerts.", "Current date and time: Friday, 25 September 2026, 08:00 UTC", FinalLine, "key=[REDACTED:FELEK_TEST_KEY]"} {
+	for _, s := range []string{"Find rock concerts.", "Current date and time: Friday, 25 September 2026, 08:00 UTC", FinalLine, "key=[REDACTED:FELEK_TEST_KEY]", "=== stderr ===\nnoise"} {
 		if !strings.Contains(log, s) {
-			t.Errorf("agent.log lacks %q", s)
+			t.Errorf("run.log lacks %q", s)
 		}
 	}
 
 	onDisk, _ := run.Record()
 	for _, r := range []skill.Record{rec, onDisk} {
 		if r.Status != skill.StatusOK || r.Trigger != TriggerManual || r.Model != "test-model" || r.Sandbox ||
-			r.Usage.Calls != 2 || r.Usage.TotalTokens != 20 || len(r.Messages) != 1 || r.Finished.IsZero() {
+			r.Usage.TotalTokens != 10 || len(r.Messages) != 1 || r.Finished.IsZero() {
 			t.Errorf("record = %+v", r)
 		}
 	}
@@ -122,12 +125,15 @@ func TestRunFailures(t *testing.T) {
 		config  string
 		llmErr  error
 		env     bool
+		noCall  bool
 		wantErr string
 	}{
 		"llm error":       {config: "{}", llmErr: errors.New("llm: 401 Unauthorized"), wantErr: "401 Unauthorized"},
-		"missing env":     {config: "env: [FELEK_UNSET_VAR_X]", wantErr: "env not set: FELEK_UNSET_VAR_X"},
-		"empty final":     {config: "{}", wantErr: "empty final message"},
+		"missing env":     {config: "env: [FELEK_UNSET_VAR_X]", noCall: true, wantErr: "env not set: FELEK_UNSET_VAR_X"},
+		"empty reply":     {config: "{}", wantErr: "empty message"},
 		"secret in error": {config: "env: [FELEK_TEST_KEY]", env: true, llmErr: errors.New("bad key sk-abc"), wantErr: "bad key [REDACTED:FELEK_TEST_KEY]"},
+		"script exits":    {config: `scripts: ["echo ok", "echo site down >&2; exit 3"]`, noCall: true, wantErr: `script "echo site down >&2; exit 3" exited 3: site down`},
+		"script too big":  {config: `scripts: ["head -c 70000 /dev/zero"]`, noCall: true, wantErr: "wrote more than 64 KB"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -135,10 +141,7 @@ func TestRunFailures(t *testing.T) {
 			if tc.env {
 				t.Setenv("FELEK_TEST_KEY", "sk-abc")
 			}
-			l.err = tc.llmErr
-			if name == "empty final" {
-				l.replies = []llm.Message{{Role: "assistant", Content: " "}}
-			}
+			l.err, l.reply = tc.llmErr, " "
 			run, rec, err := r.Run(context.Background(), s, TriggerSchedule)
 			if err != nil {
 				t.Fatal(err)
@@ -153,22 +156,16 @@ func TestRunFailures(t *testing.T) {
 			if got := read(t, filepath.Join(run.Dir, "output.md")); got != m.sent[0] {
 				t.Errorf("output.md %q differs from delivered %q", got, m.sent[0])
 			}
+			if tc.noCall && l.calls != 0 {
+				t.Error("the LLM must not be called")
+			}
 		})
-	}
-}
-
-func TestRunBudgetExceeded(t *testing.T) {
-	r, _, m, s := setup(t, "budget: {max_calls: 1}")
-	r.LLM = &fakeLLM{replies: []llm.Message{{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "1"}}}}}
-	_, rec, _ := r.Run(context.Background(), s, TriggerManual)
-	if !strings.Contains(rec.Error, "budget exceeded: max_calls (1)") || !strings.Contains(m.sent[0], "budget exceeded") {
-		t.Errorf("record = %+v", rec)
 	}
 }
 
 func TestRunDeliveryError(t *testing.T) {
 	r, l, m, s := setup(t, "{}")
-	l.replies = []llm.Message{{Role: "assistant", Content: "hi"}}
+	l.reply = "hi"
 	m.err = errors.New("network down")
 	run, rec, err := r.Run(context.Background(), s, TriggerManual)
 	if err != nil {
@@ -183,7 +180,7 @@ func TestRunDeliveryError(t *testing.T) {
 }
 
 func TestRunRefusesInvalidConfigAndConcurrentRun(t *testing.T) {
-	r, _, m, s := setup(t, "tools: [browser]")
+	r, _, m, s := setup(t, "context: [weather]")
 	if _, _, err := r.Run(context.Background(), s, TriggerManual); err == nil {
 		t.Error("invalid config must refuse to start")
 	}
@@ -215,12 +212,13 @@ func TestRunInterrupted(t *testing.T) {
 
 func TestPrompt(t *testing.T) {
 	now := time.Date(2026, 9, 25, 8, 0, 0, 0, time.FixedZone("CEST", 2*3600))
-	got := Prompt("  Do it.\n", []string{"datetime"}, now)
-	want := "Do it.\n\n---\nCurrent date and time: Friday, 25 September 2026, 08:00 CEST (UTC+02:00)\n" + FinalLine + "\n"
+	got := Prompt("  Do it.\n", []string{"datetime"}, now, []Script{{Command: "python scraper.py", Stdout: "Iron Maiden, Paris\n"}})
+	want := "Do it.\n\n---\nCurrent date and time: Friday, 25 September 2026, 08:00 CEST (UTC+02:00)\n" +
+		"<script-output command=\"python scraper.py\">\nIron Maiden, Paris\n</script-output>\n" + FinalLine + "\n"
 	if got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
-	if got := Prompt("Do it.", nil, now); got != "Do it.\n\n---\n"+FinalLine+"\n" {
+	if got := Prompt("Do it.", nil, now, nil); got != "Do it.\n\n---\n"+FinalLine+"\n" {
 		t.Errorf("no context: %q", got)
 	}
 }

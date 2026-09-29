@@ -29,8 +29,7 @@ track-concerts/
 4. Add `track-concerts/felek/config.yaml`:
    ```yaml
    schedule: "0 8 * * *"
-   budget: { max_calls: 5 }
-   tools: [exec]
+   scripts: [python scraper.py]
    context: [datetime]
    network: true
    ```
@@ -70,7 +69,7 @@ track-concerts/
       20260901-0800/
         output.md
         feedback.md
-        agent.log
+        run.log
         run.yaml
       ...
       20260909-0800/
@@ -89,12 +88,12 @@ A skill is just a folder. felek keeps everything it owns in a `felek/` subfolder
 <skills_dir>/track-concerts/
   SKILL.md  scraper.py  ...      # the portable skill, any helper files
   felek/                         # felek's part, removable
-    config.yaml                  # schedule, budget, tools, context, network, env
+    config.yaml                  # schedule, scripts, context, network, env
     channel.yaml                 # managed by felek: Topic id
     runs/20261118-0800/
       output.md                  # exactly what was delivered
       feedback.md                # your replies
-      agent.log                  # full prompt and transcript
+      run.log                    # full prompt and transcript
       run.yaml                   # status, usage, trigger
 ```
 
@@ -148,11 +147,10 @@ telegram:
   token_env: TELEGRAM_BOT_TOKEN    # name of the env var holding the bot token
   chat_id: -1001234567890          # a private group with Topics enabled
 
-sandbox: true                      # default; `false` runs exec unsandboxed, recorded in run.yaml and flagged by `felek ls`
+sandbox: true                      # default; `false` runs scripts unsandboxed, recorded in run.yaml and flagged by `felek ls`
 
 defaults:                          # any per-skill setting below; a skill's own config wins
-  budget: { max_calls: 10, max_tokens: 100000 }
-  tools: [read_file]
+  context: [datetime]
 ```
 
 Telegram setup: create a group, enable Topics, add the bot (from @BotFather) and make it an admin with "Manage Topics". felek creates one topic per skill on first delivery. To find `chat_id`, send a message in the group and open `https://api.telegram.org/bot<token>/getUpdates`.
@@ -163,19 +161,16 @@ Optional. Without it the skill uses the defaults and runs only via `felek run`.
 
 ```yaml
 schedule: "0 8 * * 5"     # cron, local time: 5 fields, or @daily / @hourly / ...; omit for manual-only
-budget:
-  max_calls: 5            # LLM calls per run (default 10)
-  max_tokens: 50000       # total tokens per run (default 100000)
-tools: [read_file, exec]  # read_file: read files / list dirs in the skill dir
-                          # exec: `sh -c <command>` in the skill dir, sandboxed, 2 min timeout
+scripts:                  # run in order before the LLM call: `sh -c` in the skill dir, sandboxed, 2 min timeout
+  - python scraper.py     # stdout goes into the prompt; stderr only into run.log
 context: [datetime]       # facts added to the prompt; datetime = current local date and time
-network: true             # network access for exec (default false)
-env: [SCRAPER_API_KEY]    # env vars passed to exec; their values are redacted from agent.log, output.md and messages
+network: true             # network access for scripts (default false)
+env: [SCRAPER_API_KEY]    # env vars passed to scripts; their values are redacted from run.log, output.md and messages
 ```
 
-Each setting replaces the default as a whole (`tools: []` means no tools), except `budget`, which is merged key by key.
+Each setting replaces the default as a whole (`scripts: []` means no scripts).
 
-A run that exceeds its budget ends and reports `❌ <skill> failed: budget exceeded: ...`. A final answer is always delivered, even if the call that produced it crossed `max_tokens`.
+A run is: scripts, then exactly one LLM call, whose answer is delivered. There are no tools and no agent loop, so any model works, with full reasoning. Scripts are expected to be mature: a non-zero exit, a timeout or more than 64 KB of stdout fails the run before the LLM is called, and you get `❌ <skill> failed: script "python scraper.py" exited 1: <last stderr line>`. Improve the script, not the prompt, when the data is wrong. A script that needs past runs (e.g. to skip what it already reported) can read `felek/runs/`.
 
 ## The Name - felek
 

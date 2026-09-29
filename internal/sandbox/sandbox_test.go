@@ -24,8 +24,8 @@ func TestRunHost(t *testing.T) {
 	if res.ExitCode != 3 {
 		t.Errorf("exit = %d, want 3", res.ExitCode)
 	}
-	if !strings.Contains(res.Output, "bar "+dir) || !strings.Contains(res.Output, "err") {
-		t.Errorf("output = %q", res.Output)
+	if res.Stdout != "bar "+dir+"\n" || res.Stderr != "err\n" {
+		t.Errorf("stdout = %q, stderr = %q", res.Stdout, res.Stderr)
 	}
 }
 
@@ -45,8 +45,8 @@ func TestRunTruncates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(res.Output, "y\ny\ny\ny\ny\n") || !strings.HasSuffix(res.Output, "[output truncated at 10 bytes]") {
-		t.Errorf("output = %q", res.Output)
+	if !res.Truncated || !strings.HasPrefix(res.Stdout, "y\ny\ny\ny\ny\n") || !strings.HasSuffix(res.Stdout, "[output truncated at 10 bytes]") {
+		t.Errorf("res = %+v", res)
 	}
 }
 
@@ -86,19 +86,19 @@ func TestBwrap(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			res := run(t, spec, tc.command)
-			if !strings.Contains(res.Output, tc.want) {
-				t.Errorf("output = %q, want %q (exit %d)", res.Output, tc.want, res.ExitCode)
+			if !strings.Contains(res.Stdout, tc.want) {
+				t.Errorf("output = %q, want %q (exit %d)", res.Stdout, tc.want, res.ExitCode)
 			}
 		})
 	}
 
 	spec.Network = true
-	if res := run(t, spec, countIfaces); strings.Contains(res.Output, "ifaces=0") {
-		t.Errorf("network: true still has no interfaces: %q", res.Output)
+	if res := run(t, spec, countIfaces); strings.Contains(res.Stdout, "ifaces=0") {
+		t.Errorf("network: true still has no interfaces: %q", res.Stdout)
 	}
 
-	if res := run(t, spec, "cat /etc/resolv.conf >/dev/null && echo dns-config"); !strings.Contains(res.Output, "dns-config") {
-		t.Errorf("resolv.conf unreadable with network: %q", res.Output)
+	if res := run(t, spec, "cat /etc/resolv.conf >/dev/null && echo dns-config"); !strings.Contains(res.Stdout, "dns-config") {
+		t.Errorf("resolv.conf unreadable with network: %q", res.Stdout)
 	}
 
 	if _, err := os.Stat(filepath.Join(dir, "x")); err == nil {

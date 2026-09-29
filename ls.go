@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -23,8 +22,8 @@ func cmdLs(configPath string, w io.Writer, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	if !g.SandboxEnabled() {
-		fmt.Fprintln(w, "WARNING: sandbox disabled (sandbox: false); exec runs directly on this machine")
+	if !g.Sandbox {
+		fmt.Fprintln(w, "WARNING: sandbox disabled (sandbox: false); scripts run directly on this machine")
 	}
 	if len(skills) == 0 {
 		fmt.Fprintf(w, "no skills in %s (a skill is a folder with a SKILL.md)\n", g.SkillsDir)
@@ -59,8 +58,8 @@ func row(g *config.Global, s skill.Skill, now time.Time) lsRow {
 		} else {
 			r.notes = append(r.notes, "manual only")
 		}
-		if !g.SandboxEnabled() && slices.Contains(cfg.Tools, "exec") {
-			r.notes = append(r.notes, "UNSANDBOXED exec")
+		if !g.Sandbox && len(cfg.Scripts) > 0 {
+			r.notes = append(r.notes, "UNSANDBOXED scripts")
 		}
 	}
 

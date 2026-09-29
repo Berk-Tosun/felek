@@ -2,12 +2,12 @@
 package skill
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -55,11 +55,11 @@ func Find(dir, name string) (Skill, error) {
 	return s, nil
 }
 
-// FelekDir is the removable felek/ folder.
-func (s Skill) FelekDir() string { return filepath.Join(s.Dir, "felek") }
+// felekDir is the removable felek/ folder.
+func (s Skill) felekDir() string { return filepath.Join(s.Dir, "felek") }
 
-// RunsDir holds one folder per run.
-func (s Skill) RunsDir() string { return filepath.Join(s.FelekDir(), "runs") }
+// runsDir holds one folder per run.
+func (s Skill) runsDir() string { return filepath.Join(s.felekDir(), "runs") }
 
 // Instructions returns SKILL.md.
 func (s Skill) Instructions() (string, error) {
@@ -70,10 +70,10 @@ func (s Skill) Instructions() (string, error) {
 // Lock takes an exclusive, non-blocking lock on the felek/ folder, shared across processes
 // (e.g. `felek run` while `felek serve` is running). No lock file is created.
 func (s Skill) Lock() (unlock func(), err error) {
-	if err := os.MkdirAll(s.FelekDir(), 0o755); err != nil {
+	if err := os.MkdirAll(s.felekDir(), 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.Open(s.FelekDir())
+	f, err := os.Open(s.felekDir())
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +95,7 @@ type Channel struct {
 // Channel reads felek/channel.yaml; a zero TopicID means no Channel yet.
 func (s Skill) Channel() (Channel, error) {
 	var c Channel
-	err := readYAML(filepath.Join(s.FelekDir(), "channel.yaml"), &c)
+	err := readYAML(filepath.Join(s.felekDir(), "channel.yaml"), &c)
 	if errors.Is(err, os.ErrNotExist) {
 		return Channel{}, nil
 	}
@@ -104,15 +104,15 @@ func (s Skill) Channel() (Channel, error) {
 
 // SetChannel writes felek/channel.yaml.
 func (s Skill) SetChannel(c Channel) error {
-	if err := os.MkdirAll(s.FelekDir(), 0o755); err != nil {
+	if err := os.MkdirAll(s.felekDir(), 0o755); err != nil {
 		return err
 	}
-	return writeYAML(filepath.Join(s.FelekDir(), "channel.yaml"), c)
+	return writeYAML(filepath.Join(s.felekDir(), "channel.yaml"), c)
 }
 
 // NewRun creates runs/<YYYYMMDD-HHMM>, adding -2, -3, ... on collision.
 func (s Skill) NewRun(now time.Time) (Run, error) {
-	if err := os.MkdirAll(s.RunsDir(), 0o755); err != nil {
+	if err := os.MkdirAll(s.runsDir(), 0o755); err != nil {
 		return Run{}, err
 	}
 	base := now.Format("20060102-1504")
@@ -121,7 +121,7 @@ func (s Skill) NewRun(now time.Time) (Run, error) {
 		if i > 1 {
 			name = fmt.Sprintf("%s-%d", base, i)
 		}
-		dir := filepath.Join(s.RunsDir(), name)
+		dir := filepath.Join(s.runsDir(), name)
 		err := os.Mkdir(dir, 0o755)
 		if err == nil {
 			return Run{Dir: dir}, nil
@@ -134,7 +134,7 @@ func (s Skill) NewRun(now time.Time) (Run, error) {
 
 // Runs lists the skill's runs, oldest first.
 func (s Skill) Runs() ([]Run, error) {
-	entries, err := os.ReadDir(s.RunsDir())
+	entries, err := os.ReadDir(s.runsDir())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -150,29 +150,16 @@ func (s Skill) Runs() ([]Run, error) {
 	slices.SortFunc(names, compareRunNames)
 	runs := make([]Run, len(names))
 	for i, n := range names {
-		runs[i] = Run{Dir: filepath.Join(s.RunsDir(), n)}
+		runs[i] = Run{Dir: filepath.Join(s.runsDir(), n)}
 	}
 	return runs, nil
 }
 
-// compareRunNames orders "20260901-0800" < "20260901-0800-2" < "20260901-0800-10".
+// compareRunNames orders "20260901-0800" < "20260901-0800-2" < "20260901-0800-10": within one
+// minute, a longer name has a larger suffix.
 func compareRunNames(a, b string) int {
-	ab, an := splitRunName(a)
-	bb, bn := splitRunName(b)
-	if c := strings.Compare(ab, bb); c != 0 {
-		return c
-	}
-	return an - bn
-}
-
-func splitRunName(name string) (string, int) {
 	const stamp = len("20060102-1504")
-	if len(name) > stamp+1 && name[stamp] == '-' {
-		if n, err := strconv.Atoi(name[stamp+1:]); err == nil {
-			return name[:stamp], n
-		}
-	}
-	return name, 1
+	return cmp.Or(strings.Compare(a[:min(stamp, len(a))], b[:min(stamp, len(b))]), cmp.Compare(len(a), len(b)), strings.Compare(a, b))
 }
 
 // LatestRun returns the most recent run, if any.
@@ -234,7 +221,6 @@ type Record struct {
 
 // Usage is what a run consumed.
 type Usage struct {
-	Calls            int `yaml:"calls"`
 	PromptTokens     int `yaml:"prompt_tokens"`
 	CompletionTokens int `yaml:"completion_tokens"`
 	TotalTokens      int `yaml:"total_tokens"`
@@ -257,8 +243,8 @@ func (r Run) WriteOutput(text string) error {
 	return os.WriteFile(filepath.Join(r.Dir, "output.md"), []byte(text), 0o644)
 }
 
-// LogPath is agent.log.
-func (r Run) LogPath() string { return filepath.Join(r.Dir, "agent.log") }
+// LogPath is run.log.
+func (r Run) LogPath() string { return filepath.Join(r.Dir, "run.log") }
 
 // AppendFeedback appends a timestamped entry to feedback.md.
 func (r Run) AppendFeedback(at time.Time, text string) error {

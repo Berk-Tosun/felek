@@ -15,25 +15,16 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Known tool and context names.
-var (
-	Tools    = []string{"read_file", "exec"}
-	Contexts = []string{"datetime"}
-)
-
-// Built-in defaults, used when neither the global defaults nor the skill set a value.
-const (
-	DefaultMaxCalls  = 10
-	DefaultMaxTokens = 100_000
-)
+// Contexts are the known context names.
+var Contexts = []string{"datetime"}
 
 // Global is ~/.config/felek/config.yaml.
 type Global struct {
 	SkillsDir string   `yaml:"skills_dir"`
 	LLM       LLM      `yaml:"llm"`
 	Telegram  Telegram `yaml:"telegram"`
-	Sandbox   *bool    `yaml:"sandbox"` // nil means true
-	Defaults  Settings `yaml:"defaults"`
+	Sandbox   bool     `yaml:"sandbox"` // true unless explicitly opted out
+	Defaults  Skill    `yaml:"defaults"`
 }
 
 // LLM points at an OpenAI-compatible Chat Completions endpoint.
@@ -49,34 +40,15 @@ type Telegram struct {
 	ChatID   int64  `yaml:"chat_id"`
 }
 
-// Budget bounds a Run. Zero means unset.
-type Budget struct {
-	MaxCalls  int `yaml:"max_calls"`
-	MaxTokens int `yaml:"max_tokens"`
-}
-
-// Settings is what a skill's felek/config.yaml may set, and what global defaults may preset.
-type Settings struct {
+// Skill is a skill's felek/config.yaml. Fields it sets override the global defaults; fields
+// it omits keep them.
+type Skill struct {
 	Schedule string   `yaml:"schedule"`
-	Budget   Budget   `yaml:"budget"`
-	Tools    []string `yaml:"tools"`
+	Scripts  []string `yaml:"scripts"`
 	Context  []string `yaml:"context"`
-	Network  *bool    `yaml:"network"`
+	Network  bool     `yaml:"network"`
 	Env      []string `yaml:"env"`
 }
-
-// Skill is a skill's effective settings: its own config over global defaults over built-ins.
-type Skill struct {
-	Schedule string
-	Budget   Budget
-	Tools    []string
-	Context  []string
-	Network  bool
-	Env      []string
-}
-
-// SandboxEnabled reports whether runs are sandboxed; true unless explicitly opted out.
-func (g *Global) SandboxEnabled() bool { return g.Sandbox == nil || *g.Sandbox }
 
 // DefaultPath is ~/.config/felek/config.yaml (honouring XDG_CONFIG_HOME).
 func DefaultPath() (string, error) {
@@ -89,7 +61,7 @@ func DefaultPath() (string, error) {
 
 // Load reads and validates the global config.
 func Load(path string) (*Global, error) {
-	var g Global
+	g := Global{Sandbox: true}
 	if err := decodeFile(path, &g); err != nil {
 		return nil, err
 	}
@@ -120,9 +92,9 @@ func (g *Global) validate() error {
 	return errors.Join(errs...)
 }
 
-// LoadSkill reads <skillDir>/felek/config.yaml, if present, and merges it over the global defaults.
+// LoadSkill reads <skillDir>/felek/config.yaml, if present, over the global defaults.
 func (g *Global) LoadSkill(skillDir string) (Skill, error) {
-	var s Settings
+	s := g.Defaults // decoding replaces slices, it never appends to the defaults'
 	path := filepath.Join(skillDir, "felek", "config.yaml")
 	if err := decodeFile(path, &s); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Skill{}, err
@@ -130,36 +102,19 @@ func (g *Global) LoadSkill(skillDir string) (Skill, error) {
 	if err := s.validate(); err != nil {
 		return Skill{}, fmt.Errorf("%s: %w", path, err)
 	}
-	return merge(g.Defaults, s), nil
+	return s, nil
 }
 
-func merge(d, s Settings) Skill {
-	return Skill{
-		Schedule: pick(s.Schedule, d.Schedule, ""),
-		Budget: Budget{
-			MaxCalls:  pick(s.Budget.MaxCalls, d.Budget.MaxCalls, DefaultMaxCalls),
-			MaxTokens: pick(s.Budget.MaxTokens, d.Budget.MaxTokens, DefaultMaxTokens),
-		},
-		Tools:   pickSlice(s.Tools, d.Tools),
-		Context: pickSlice(s.Context, d.Context),
-		Network: *pickPtr(s.Network, d.Network, new(false)),
-		Env:     pickSlice(s.Env, d.Env),
-	}
-}
-
-func (s Settings) validate() error {
+func (s Skill) validate() error {
 	var errs []error
 	if s.Schedule != "" {
 		if _, err := ParseSchedule(s.Schedule); err != nil {
 			errs = append(errs, fmt.Errorf("schedule %q: %w", s.Schedule, err))
 		}
 	}
-	if s.Budget.MaxCalls < 0 || s.Budget.MaxTokens < 0 {
-		errs = append(errs, errors.New("budget values must be positive"))
-	}
-	for _, t := range s.Tools {
-		if !slices.Contains(Tools, t) {
-			errs = append(errs, fmt.Errorf("unknown tool %q (known: %s)", t, strings.Join(Tools, ", ")))
+	for _, c := range s.Scripts {
+		if strings.TrimSpace(c) == "" {
+			errs = append(errs, errors.New("empty script"))
 		}
 	}
 	for _, c := range s.Context {
@@ -201,33 +156,4 @@ func expandHome(p string) string {
 		}
 	}
 	return p
-}
-
-func pick[T comparable](vals ...T) T {
-	var zero T
-	for _, v := range vals {
-		if v != zero {
-			return v
-		}
-	}
-	return zero
-}
-
-func pickPtr[T any](vals ...*T) *T {
-	for _, v := range vals {
-		if v != nil {
-			return v
-		}
-	}
-	return nil
-}
-
-// pickSlice returns the first non-nil slice, so an explicit `tools: []` overrides defaults.
-func pickSlice(vals ...[]string) []string {
-	for _, v := range vals {
-		if v != nil {
-			return v
-		}
-	}
-	return []string{}
 }

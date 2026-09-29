@@ -21,22 +21,20 @@ func TestChat(t *testing.T) {
 		}
 		json.NewDecoder(r.Body).Decode(&got)
 		w.Write([]byte(`{
-			"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[
-				{"id":"c1","type":"function","function":{"name":"exec","arguments":"{\"command\":\"ls\"}"}}]}}],
+			"choices":[{"message":{"role":"assistant","content":"Iron Maiden on Friday."}}],
 			"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))
 	}))
 	defer srv.Close()
 
 	c := New(srv.URL+"/v1/", "m1", "secret")
-	tools := []Tool{{Type: "function", Function: Function{Name: "exec", Parameters: json.RawMessage(`{}`)}}}
-	msg, usage, err := c.Chat(context.Background(), []Message{{Role: "user", Content: "Run."}}, tools)
+	msg, usage, err := c.Chat(context.Background(), []Message{{Role: "user", Content: "Run."}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Model != "m1" || len(got.Messages) != 1 || len(got.Tools) != 1 {
+	if got.Model != "m1" || len(got.Messages) != 1 {
 		t.Errorf("request = %+v", got)
 	}
-	if len(msg.ToolCalls) != 1 || msg.ToolCalls[0].Function.Name != "exec" {
+	if msg != "Iron Maiden on Friday." {
 		t.Errorf("message = %+v", msg)
 	}
 	if usage.TotalTokens != 15 {
@@ -58,8 +56,8 @@ func TestChatRetries(t *testing.T) {
 
 	c := New(srv.URL, "m", "")
 	c.Backoff = []time.Duration{time.Millisecond, time.Millisecond}
-	msg, _, err := c.Chat(context.Background(), nil, nil)
-	if err != nil || msg.Content != "done" || calls != 3 {
+	msg, _, err := c.Chat(context.Background(), nil)
+	if err != nil || msg != "done" || calls != 3 {
 		t.Errorf("msg=%+v err=%v calls=%d", msg, err, calls)
 	}
 }
@@ -87,7 +85,7 @@ func TestChatErrors(t *testing.T) {
 			defer srv.Close()
 			c := New(srv.URL, "m", "")
 			c.Backoff = []time.Duration{time.Millisecond}
-			_, _, err := c.Chat(context.Background(), nil, nil)
+			_, _, err := c.Chat(context.Background(), nil)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Errorf("err = %v, want %q", err, tc.wantErr)
 			}

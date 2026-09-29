@@ -18,40 +18,55 @@ func (s *Server) poll(ctx context.Context) {
 	var offset int64
 	backoff := time.Second
 	for ctx.Err() == nil {
-		st := s.current()
-		updates, err := st.Bot.GetUpdates(ctx, offset, pollTimeout)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			s.log.Error("polling telegram", "err", err, "retry_in", backoff)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-			}
-			backoff = min(backoff*2, time.Minute)
+		err := s.pollOnce(ctx, &offset)
+		if err == nil {
+			backoff = time.Second
 			continue
 		}
-		backoff = time.Second
-		for _, u := range updates {
-			offset = u.UpdateID + 1
-			if u.Message == nil {
-				continue
-			}
-			if err := Record(st, u.Message); err != nil {
-				s.log.Warn("feedback not recorded", "message", u.Message.MessageID, "err", err)
-			}
+		if ctx.Err() != nil {
+			return
+		}
+		s.log.Error("polling telegram", "err", err, "retry_in", backoff)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, time.Minute)
+	}
+}
+
+func (s *Server) pollOnce(ctx context.Context, offset *int64) error {
+	g, _, bot, err := load(s.configPath)
+	if err != nil {
+		return err
+	}
+	updates, err := bot.GetUpdates(ctx, *offset, pollTimeout)
+	if err != nil || len(updates) == 0 {
+		return err
+	}
+	skills, err := skill.Discover(g.SkillsDir)
+	if err != nil {
+		return err // updates stay unconfirmed and come again
+	}
+	for _, u := range updates {
+		*offset = u.UpdateID + 1
+		if u.Message == nil {
+			continue
+		}
+		if err := Record(g.Telegram.ChatID, skills, u.Message); err != nil {
+			s.log.Warn("feedback not recorded", "message", u.Message.MessageID, "err", err)
 		}
 	}
+	return nil
 }
 
 // Record appends a message to the matching run's feedback.md: the run that delivered the
 // replied-to message, else the skill's latest run.
-func Record(st *State, m *telegram.Message) error {
+func Record(chatID int64, skills []skill.Skill, m *telegram.Message) error {
 	// Sender is not checked: the group is private, bots never see their own messages, and an
 	// anonymous admin posts as a bot.
-	if m.Chat.ID != st.Global.Telegram.ChatID || !m.IsTopicMessage {
+	if m.Chat.ID != chatID || !m.IsTopicMessage {
 		return nil // another chat, or the General topic
 	}
 	text := m.Text
@@ -62,7 +77,7 @@ func Record(st *State, m *telegram.Message) error {
 		return errors.New("only text messages are recorded")
 	}
 
-	sk, ok := skillByTopic(st.Skills, m.MessageThreadID)
+	sk, ok := skillByTopic(skills, m.MessageThreadID)
 	if !ok {
 		return fmt.Errorf("no skill owns topic %d", m.MessageThreadID)
 	}

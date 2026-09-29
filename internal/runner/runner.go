@@ -1,11 +1,12 @@
 // Package runner is the Run pipeline shared by `felek run` and `felek serve`: create the run
-// folder, run the agent, record everything, and deliver exactly one message.
+// folder, run the skill's scripts, make one LLM call, record everything, and deliver exactly
+// one message.
 package runner
 
 import (
 	"cmp"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Berk-Tosun/felek/internal/agent"
 	"github.com/Berk-Tosun/felek/internal/config"
 	"github.com/Berk-Tosun/felek/internal/llm"
 	"github.com/Berk-Tosun/felek/internal/sandbox"
@@ -30,7 +30,27 @@ const (
 // FinalLine is appended to every prompt.
 const FinalLine = "Your final message is delivered to the user as-is."
 
+// UserMessage is the only user turn of a Run.
+const UserMessage = "Run."
+
+// Script limits.
+const (
+	ScriptTimeout   = 2 * time.Minute
+	MaxScriptOutput = 64 << 10
+)
+
 const deliveryTimeout = 2 * time.Minute
+
+// Chatter is the LLM.
+type Chatter interface {
+	Chat(ctx context.Context, msgs []llm.Message) (string, llm.Usage, error)
+}
+
+// Script is one script's command and stdout, as given to the model.
+type Script struct {
+	Command string
+	Stdout  string
+}
 
 // Messenger carries an Output to the skill's Channel.
 type Messenger interface {
@@ -40,7 +60,7 @@ type Messenger interface {
 // Runner runs skills.
 type Runner struct {
 	Global    *config.Global
-	LLM       agent.Chatter
+	LLM       Chatter
 	Messenger Messenger
 	Now       func() time.Time // defaults to time.Now
 }
@@ -74,7 +94,7 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 		Status:  skill.StatusRunning,
 		Started: started.Truncate(time.Second),
 		Model:   r.Global.LLM.Model,
-		Sandbox: r.Global.SandboxEnabled(),
+		Sandbox: r.Global.Sandbox,
 	}
 	if err := run.SetRecord(rec); err != nil {
 		return run, rec, err
@@ -90,7 +110,7 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 	defer logFile.Close()
 	log := &redactWriter{w: logFile, redact: redact}
 
-	text, usage, runErr := "", agent.Usage{}, envErr
+	text, usage, runErr := "", llm.Usage{}, envErr
 	if envErr == nil {
 		text, usage, runErr = r.execute(ctx, s, cfg, env, started, redact, log)
 	}
@@ -125,41 +145,83 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 	return run, rec, run.SetRecord(rec)
 }
 
-func (r *Runner) execute(ctx context.Context, s skill.Skill, cfg config.Skill, env []string, now time.Time, redact func(string) string, log io.Writer) (string, agent.Usage, error) {
+func (r *Runner) execute(ctx context.Context, s skill.Skill, cfg config.Skill, env []string, now time.Time, redact func(string) string, log io.Writer) (string, llm.Usage, error) {
 	instructions, err := s.Instructions()
 	if err != nil {
-		return "", agent.Usage{}, err
+		return "", llm.Usage{}, err
 	}
-	var tools []agent.Tool
-	for _, name := range cfg.Tools {
-		switch name {
-		case "read_file":
-			tools = append(tools, agent.ReadFile(s.Dir))
-		case "exec":
-			if r.Global.SandboxEnabled() {
-				if err := sandbox.Available(); err != nil {
-					return "", agent.Usage{}, err
-				}
-			}
-			tools = append(tools, agent.Exec(sandbox.Spec{
-				Dir:     s.Dir,
-				Enabled: r.Global.SandboxEnabled(),
-				Network: cfg.Network,
-				Env:     env,
-			}))
-		}
+	scripts, err := r.runScripts(ctx, s, cfg, env, redact, log)
+	if err != nil {
+		return "", llm.Usage{}, err
 	}
-	// Tool results reach the model with secrets already redacted.
-	for i := range tools {
-		call := tools[i].Call
-		tools[i].Call = func(ctx context.Context, args json.RawMessage) string { return redact(call(ctx, args)) }
+
+	system := Prompt(instructions, cfg.Context, now, scripts)
+	section(log, "system", system)
+	section(log, "user", UserMessage)
+	reply, usage, err := r.LLM.Chat(ctx, []llm.Message{{Role: "system", Content: system}, {Role: "user", Content: UserMessage}})
+	if err != nil {
+		return "", usage, err
 	}
-	budget := agent.Budget{MaxCalls: cfg.Budget.MaxCalls, MaxTokens: cfg.Budget.MaxTokens}
-	return agent.Run(ctx, r.LLM, Prompt(instructions, cfg.Context, now), tools, budget, log)
+	section(log, fmt.Sprintf("assistant · %d tokens", usage.TotalTokens), reply)
+	out := strings.TrimSpace(reply)
+	if out == "" {
+		return "", usage, errors.New("the model returned an empty message")
+	}
+	return out, usage, nil
 }
 
-// Prompt is the system prompt: SKILL.md, the declared Context, and the fixed final line.
-func Prompt(instructions string, contexts []string, now time.Time) string {
+// runScripts runs the skill's scripts in order and returns their stdout, redacted. Any script
+// that fails, times out or writes too much fails the run before the LLM is called.
+func (r *Runner) runScripts(ctx context.Context, s skill.Skill, cfg config.Skill, env []string, redact func(string) string, log io.Writer) ([]Script, error) {
+	if len(cfg.Scripts) == 0 {
+		return nil, nil
+	}
+	spec := sandbox.Spec{Dir: s.Dir, Enabled: r.Global.Sandbox, Network: cfg.Network, Env: env}
+	if spec.Enabled {
+		if err := sandbox.Available(); err != nil {
+			return nil, err
+		}
+	}
+	var scripts []Script
+	for _, c := range cfg.Scripts {
+		res, err := sandbox.Run(ctx, spec, c, ScriptTimeout, MaxScriptOutput)
+		if err != nil {
+			return nil, fmt.Errorf("script %q: %w", c, err)
+		}
+		stdout, stderr := redact(res.Stdout), redact(res.Stderr)
+		section(log, fmt.Sprintf("script %s · exit %d", c, res.ExitCode), stdout)
+		if stderr != "" {
+			section(log, "stderr", stderr)
+		}
+		switch {
+		case res.TimedOut:
+			return nil, fmt.Errorf("script %q timed out after %s", c, ScriptTimeout)
+		case res.ExitCode != 0:
+			return nil, fmt.Errorf("script %q exited %d%s", c, res.ExitCode, lastLine(stderr))
+		case res.Truncated:
+			return nil, fmt.Errorf("script %q wrote more than %d KB", c, MaxScriptOutput>>10)
+		}
+		scripts = append(scripts, Script{Command: c, Stdout: stdout})
+	}
+	return scripts, nil
+}
+
+// lastLine is ": <last non-empty line>" of stderr, or "" when there is none.
+func lastLine(stderr string) string {
+	lines := strings.Split(strings.TrimSpace(stderr), "\n")
+	last := strings.TrimSpace(lines[len(lines)-1])
+	if last == "" {
+		return ""
+	}
+	if len(last) > 200 {
+		last = last[:200] + "…"
+	}
+	return ": " + last
+}
+
+// Prompt is the system prompt: SKILL.md, the declared Context, the scripts' output and the
+// fixed final line.
+func Prompt(instructions string, contexts []string, now time.Time, scripts []Script) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(instructions))
 	b.WriteString("\n\n---\n")
@@ -169,8 +231,19 @@ func Prompt(instructions string, contexts []string, now time.Time) string {
 			fmt.Fprintf(&b, "Current date and time: %s\n", now.Format("Monday, 2 January 2006, 15:04 MST (UTC-07:00)"))
 		}
 	}
+	for _, sc := range scripts {
+		out := strings.TrimRight(sc.Stdout, "\n")
+		if strings.TrimSpace(out) == "" {
+			out = "(no output)"
+		}
+		fmt.Fprintf(&b, "<script-output command=%q>\n%s\n</script-output>\n", sc.Command, out)
+	}
 	b.WriteString(FinalLine + "\n")
 	return b.String()
+}
+
+func section(w io.Writer, title, body string) {
+	fmt.Fprintf(w, "\n=== %s ===\n%s\n", title, strings.TrimRight(body, "\n"))
 }
 
 // redactor replaces each env value with [REDACTED:NAME], longest values first.
@@ -194,7 +267,7 @@ func redactor(env []string) func(string) string {
 	return strings.NewReplacer(args...).Replace
 }
 
-// redactWriter redacts each write; the agent writes whole sections at once.
+// redactWriter redacts each write; the runner writes whole sections at once.
 type redactWriter struct {
 	w      io.Writer
 	redact func(string) string
