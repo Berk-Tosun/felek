@@ -6,6 +6,7 @@ package serve
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"path/filepath"
 	"sync"
@@ -26,28 +27,29 @@ const Grace = 90 * time.Second
 type Server struct {
 	configPath string
 	log        *slog.Logger
+	console    io.Writer // where output: console skills are delivered
 	runs       sync.WaitGroup
 	errs       map[string]string // last logged config error per source, so each is logged once
 }
 
 // New checks the config once, so `felek serve` fails fast on an invalid global config.
-func New(configPath string, log *slog.Logger) (*Server, error) {
-	g, _, _, err := load(configPath)
+func New(configPath string, log *slog.Logger, console io.Writer) (*Server, error) {
+	g, _, _, err := load(configPath, console)
 	if err != nil {
 		return nil, err
 	}
 	if !g.Sandbox {
 		log.Warn("sandbox disabled: skills run commands directly on this machine")
 	}
-	return &Server{configPath: configPath, log: log, errs: map[string]string{}}, nil
+	return &Server{configPath: configPath, log: log, console: console, errs: map[string]string{}}, nil
 }
 
-func load(configPath string) (*config.Global, *runner.Runner, *telegram.Bot, error) {
+func load(configPath string, console io.Writer) (*config.Global, *runner.Runner, *telegram.Bot, error) {
 	g, err := config.Load(configPath)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	r, bot, err := runner.New(g)
+	r, bot, err := runner.New(g, console)
 	return g, r, bot, err
 }
 
@@ -78,12 +80,12 @@ func (s *Server) schedule(ctx context.Context) {
 
 // tick starts every valid skill whose schedule is due in (last, now].
 func (s *Server) tick(ctx context.Context, last, now time.Time) {
-	g, r, _, err := load(s.configPath)
+	g, r, _, err := load(s.configPath, s.console)
 	if s.report("config", err) {
 		return
 	}
 	skills, err := skill.Discover(g.SkillsDir)
-	if s.report("skills_dir", err) {
+	if s.report("skills", err) {
 		return
 	}
 	for _, sk := range skills {

@@ -37,9 +37,16 @@ func (s *Server) poll(ctx context.Context) {
 }
 
 func (s *Server) pollOnce(ctx context.Context, offset *int64) error {
-	g, _, bot, err := load(s.configPath)
+	g, _, bot, err := load(s.configPath, s.console)
 	if err != nil {
 		return err
+	}
+	if bot == nil { // no telegram configured: nothing to poll; check the config again later
+		select {
+		case <-ctx.Done():
+		case <-time.After(pollTimeout):
+		}
+		return nil
 	}
 	updates, err := bot.GetUpdates(ctx, *offset, pollTimeout)
 	if err != nil || len(updates) == 0 {

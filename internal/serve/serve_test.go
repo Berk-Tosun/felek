@@ -1,6 +1,12 @@
 package serve
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -152,4 +158,168 @@ func TestRecordFeedback(t *testing.T) {
 			t.Error("skill without runs must report an error")
 		}
 	})
+}
+
+// daemon is a Server over a fake setup in a temp dir: console skills, no sandbox, and an LLM
+// that always replies "hello".
+func daemon(t *testing.T) (srv *Server, root string, logs *bytes.Buffer, console *bytes.Buffer) {
+	t.Helper()
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"content": "hello"}}},
+		})
+	}))
+	t.Cleanup(llm.Close)
+	t.Setenv("K", "k")
+	root = t.TempDir()
+	cfg := filepath.Join(root, "config.yaml")
+	os.WriteFile(cfg, []byte("llm: {base_url: "+llm.URL+", model: m, api_key_env: K}\nsandbox: false\n"), 0o644)
+	logs, console = &bytes.Buffer{}, &bytes.Buffer{}
+	srv, err := New(cfg, slog.New(slog.NewTextHandler(logs, nil)), console)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv, root, logs, console
+}
+
+// addSkill writes a skill folder with the given felek/config.yaml and adds it.
+func addSkill(t *testing.T, root, name, config string) skill.Skill {
+	t.Helper()
+	dir := filepath.Join(root, "elsewhere", name)
+	os.MkdirAll(filepath.Join(dir, "felek"), 0o755)
+	os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("Say hi."), 0o644)
+	os.WriteFile(filepath.Join(dir, "felek", "config.yaml"), []byte(config), 0o644)
+	s, err := skill.Add(filepath.Join(root, "skills"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func runs(t *testing.T, s skill.Skill) []skill.Run {
+	t.Helper()
+	r, err := s.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestTick(t *testing.T) {
+	srv, root, logs, console := daemon(t)
+	due := addSkill(t, root, "due", "schedule: \"0 8 * * *\"\noutput: console\n")
+	later := addSkill(t, root, "later", "schedule: \"0 9 * * *\"\noutput: console\n")
+	manual := addSkill(t, root, "manual", "output: console\n")
+	broken := addSkill(t, root, "broken", "schedule: \"0 8 * * *\"\noutput: email\n")
+	busy := addSkill(t, root, "busy", "schedule: \"0 8 * * *\"\noutput: console\n")
+	unlock, err := busy.Lock() // e.g. a `felek run` of it still going
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	at := func(h, m int) time.Time { return time.Date(2026, 9, 25, h, m, 0, 0, time.Local) }
+	srv.tick(context.Background(), at(7, 59), at(8, 0))
+	srv.tick(context.Background(), at(8, 0), at(8, 1)) // same config error: logged once
+	srv.runs.Wait()
+
+	if got := runs(t, due); len(got) != 1 {
+		t.Fatalf("due skill: %d runs, want 1", len(got))
+	}
+	rec, _ := runs(t, due)[0].Record()
+	if rec.Trigger != "schedule" || rec.Status != skill.StatusOK {
+		t.Errorf("run.yaml = %+v", rec)
+	}
+	for _, s := range []skill.Skill{later, manual, broken, busy} {
+		if got := runs(t, s); len(got) != 0 {
+			t.Errorf("%s: %d runs, want none", s.Name, len(got))
+		}
+	}
+	if console.String() != "hello\n" {
+		t.Errorf("console = %q, want exactly one delivery", console.String())
+	}
+	log := logs.String()
+	if n := strings.Count(log, "config invalid"); n != 1 {
+		t.Errorf("config error logged %d times, want once:\n%s", n, log)
+	}
+	for _, want := range []string{"source=broken", `unknown output \"email\"`, "previous run still in progress", "skill=busy", "run finished", "skill=due"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log lacks %q:\n%s", want, log)
+		}
+	}
+
+	// Fixing the config on disk applies on the next tick, without a reload or a run.
+	os.WriteFile(filepath.Join(broken.Dir, "felek", "config.yaml"), []byte("schedule: \"0 8 * * *\"\noutput: console\n"), 0o644)
+	srv.tick(context.Background(), at(8, 1), at(8, 2))
+	srv.runs.Wait()
+	if !strings.Contains(logs.String(), "config valid again") {
+		t.Errorf("fix not logged:\n%s", logs.String())
+	}
+	if got := runs(t, broken); len(got) != 0 {
+		t.Error("a config edit must never trigger a run")
+	}
+	srv.tick(context.Background(), at(7, 59).AddDate(0, 0, 1), at(8, 0).AddDate(0, 0, 1))
+	srv.runs.Wait()
+	if got := runs(t, broken); len(got) != 1 {
+		t.Errorf("fixed skill: %d runs next day, want 1", len(got))
+	}
+}
+
+func TestTickInvalidGlobalConfig(t *testing.T) {
+	srv, root, logs, _ := daemon(t)
+	s := addSkill(t, root, "due", "schedule: \"0 8 * * *\"\noutput: console\n")
+	os.WriteFile(srv.configPath, []byte("llm: {}\n"), 0o644) // broken after start
+	srv.tick(context.Background(), time.Date(2026, 9, 25, 7, 59, 0, 0, time.Local), time.Date(2026, 9, 25, 8, 0, 0, 0, time.Local))
+	srv.runs.Wait()
+	if len(runs(t, s)) != 0 {
+		t.Error("nothing runs on an invalid global config")
+	}
+	if !strings.Contains(logs.String(), "source=config") {
+		t.Errorf("global config error not logged:\n%s", logs.String())
+	}
+}
+
+func TestNew(t *testing.T) {
+	root := t.TempDir()
+	cfg := filepath.Join(root, "config.yaml")
+	logs := &bytes.Buffer{}
+	log := slog.New(slog.NewTextHandler(logs, nil))
+
+	os.WriteFile(cfg, []byte("llm: {model: m}\n"), 0o644)
+	if _, err := New(cfg, log, nil); err == nil {
+		t.Error("New must fail fast on an invalid global config")
+	}
+
+	os.WriteFile(cfg, []byte("llm: {base_url: http://x, model: m, api_key_env: FELEK_TEST_UNSET}\n"), 0o644)
+	if _, err := New(cfg, log, nil); err == nil || !strings.Contains(err.Error(), "FELEK_TEST_UNSET") {
+		t.Errorf("New with unset api key: err = %v", err)
+	}
+
+	t.Setenv("K", "k")
+	os.WriteFile(cfg, []byte("llm: {base_url: http://x, model: m, api_key_env: K}\nsandbox: false\n"), 0o644)
+	if _, err := New(cfg, log, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "sandbox disabled") {
+		t.Errorf("sandbox: false not warned:\n%s", logs.String())
+	}
+}
+
+func TestServeStops(t *testing.T) {
+	srv, _, logs, _ := daemon(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- srv.Serve(ctx) }()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not stop on cancel")
+	}
+	if !strings.Contains(logs.String(), "felek serve started") {
+		t.Errorf("start not logged:\n%s", logs.String())
+	}
 }

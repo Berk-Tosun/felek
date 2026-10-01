@@ -40,6 +40,6 @@ _Avoid_: channel, provider, integration
 A Skill's own space inside a Messenger (in Telegram, a forum topic). Exactly one Channel per Skill, never shared.
 _Avoid_: topic, chat
 
-**Skills directory**:
-The configurable root folder that contains all Skills.
-_Avoid_: vault
+**Added skill**:
+A Skill registered with `felek add`: `serve` runs it on schedule and collects its Feedback. Skills themselves live anywhere; felek only keeps a symlink to each.
+_Avoid_: installed, enabled, skills directory, vault

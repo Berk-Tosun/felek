@@ -24,35 +24,86 @@ type Skill struct {
 	Dir  string
 }
 
-// Discover lists the skills directly under dir, sorted by name.
+// Discover lists the added skills: the symlinks in dir, each resolved to its skill folder.
+// Links whose target is gone or has no SKILL.md are left out; Missing lists them.
 func Discover(dir string) ([]Skill, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	var skills []Skill
-	for _, e := range entries {
-		sdir := filepath.Join(dir, e.Name())
-		if fi, err := os.Stat(sdir); err != nil || !fi.IsDir() {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(sdir, "SKILL.md")); err == nil {
-			skills = append(skills, Skill{Name: e.Name(), Dir: sdir})
-		}
-	}
-	return skills, nil
+	skills, _, err := scan(dir)
+	return skills, err
 }
 
-// Find returns the named skill under dir.
-func Find(dir, name string) (Skill, error) {
+// Missing maps each link in dir that Discover leaves out to its target.
+func Missing(dir string) (map[string]string, error) {
+	_, missing, err := scan(dir)
+	return missing, err
+}
+
+func scan(dir string) (skills []Skill, missing map[string]string, err error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	missing = map[string]string{}
+	for _, e := range entries {
+		link := filepath.Join(dir, e.Name())
+		target, err := filepath.EvalSymlinks(link)
+		if err == nil {
+			if _, err = os.Stat(filepath.Join(target, "SKILL.md")); err == nil {
+				skills = append(skills, Skill{Name: e.Name(), Dir: target})
+				continue
+			}
+		}
+		missing[e.Name()], _ = os.Readlink(link)
+	}
+	return skills, missing, nil
+}
+
+// Open returns the skill in the folder at path, named after the folder.
+func Open(path string) (Skill, error) {
+	dir, err := filepath.Abs(path)
+	if err != nil {
+		return Skill{}, err
+	}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	if _, err := os.Stat(filepath.Join(dir, "SKILL.md")); err != nil {
+		return Skill{}, fmt.Errorf("no SKILL.md in %s", dir)
+	}
+	return Skill{Name: filepath.Base(dir), Dir: dir}, nil
+}
+
+// Add links the skill at path into dir, so serve schedules it and collects its feedback.
+func Add(dir, path string) (Skill, error) {
+	s, err := Open(path)
+	if err != nil {
+		return Skill{}, err
+	}
+	link := filepath.Join(dir, s.Name)
+	if target, err := os.Readlink(link); err == nil {
+		if target == s.Dir {
+			return s, nil
+		}
+		return Skill{}, fmt.Errorf("a skill named %q is already added: %s", s.Name, target)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return Skill{}, err
+	}
+	return s, os.Symlink(s.Dir, link)
+}
+
+// Remove unlinks the named skill from dir. The skill's folder, felek/ included, is untouched.
+func Remove(dir, name string) error {
 	if name == "" || strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
-		return Skill{}, fmt.Errorf("invalid skill name %q", name)
+		return fmt.Errorf("invalid skill name %q", name)
 	}
-	s := Skill{Name: name, Dir: filepath.Join(dir, name)}
-	if _, err := os.Stat(filepath.Join(s.Dir, "SKILL.md")); err != nil {
-		return Skill{}, fmt.Errorf("skill %q: no SKILL.md in %s", name, s.Dir)
+	link := filepath.Join(dir, name)
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return fmt.Errorf("no skill named %q is added", name)
 	}
-	return s, nil
+	return os.Remove(link)
 }
 
 // felekDir is the removable felek/ folder.

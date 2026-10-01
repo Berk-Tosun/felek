@@ -51,10 +51,10 @@ func setup(t *testing.T, skillConfig string) (*Runner, *fakeLLM, *fakeMessenger,
 	os.WriteFile(filepath.Join(dir, "felek", "config.yaml"), []byte(skillConfig), 0o644)
 	llmFake, msg := &fakeLLM{}, &fakeMessenger{}
 	r := &Runner{
-		Global:    &config.Global{LLM: config.LLM{Model: "test-model"}},
-		LLM:       llmFake,
-		Messenger: msg,
-		Now:       func() time.Time { return time.Date(2026, 9, 25, 8, 0, 0, 0, time.UTC) },
+		Global:     &config.Global{LLM: config.LLM{Model: "test-model"}, Telegram: config.Telegram{TokenEnv: "T", ChatID: -100}},
+		LLM:        llmFake,
+		Messengers: map[string]Messenger{config.OutputTelegram: msg},
+		Now:        func() time.Time { return time.Date(2026, 9, 25, 8, 0, 0, 0, time.UTC) },
 	}
 	return r, llmFake, msg, skill.Skill{Name: "concerts", Dir: dir}
 }
@@ -220,5 +220,44 @@ func TestPrompt(t *testing.T) {
 	}
 	if got := Prompt("Do it.", nil, now, nil); got != "Do it.\n\n---\n"+FinalLine+"\n" {
 		t.Errorf("no context: %q", got)
+	}
+}
+
+func TestConsoleOutput(t *testing.T) {
+	r, llmFake, msg, s := setup(t, "output: console\n")
+	llmFake.reply = "Two concerts."
+	var out strings.Builder
+	r.Messengers[config.OutputConsole] = Console{W: &out}
+	_, rec, err := r.Run(context.Background(), s, TriggerManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "Two concerts.\n" || len(msg.sent) != 0 || rec.Status != skill.StatusOK || rec.Messages != nil {
+		t.Errorf("console got %q, telegram got %v, record %+v", out.String(), msg.sent, rec)
+	}
+}
+
+func TestWebscraper(t *testing.T) {
+	r, llmFake, _, s := setup(t, "webscraper: {headers: {X-Format: html, X-Drop: ''}}\nnetwork: true\nscripts: ['printf \"%s|%s\" \"$FELEK_WEBSCRAPER_URL\" \"$FELEK_WEBSCRAPER_HEADERS\"']\n")
+	r.Global.Webscraper = config.Webscraper{
+		URL:       "https://r.example/{url}?key={api_key}",
+		APIKeyEnv: "FELEK_TEST_SCRAPER_KEY",
+		Headers:   map[string]string{"X-Format": "markdown", "X-Drop": "x", "Authorization": "Bearer {api_key}"},
+	}
+	llmFake.reply = "ok"
+
+	_, rec, err := r.Run(context.Background(), s, TriggerManual)
+	if err != nil || rec.Status != skill.StatusFailed || !strings.Contains(rec.Error, "FELEK_TEST_SCRAPER_KEY is not set") {
+		t.Fatalf("missing key: %+v, %v", rec, err)
+	}
+
+	t.Setenv("FELEK_TEST_SCRAPER_KEY", "sk-scrape")
+	_, rec, err = r.Run(context.Background(), s, TriggerManual)
+	if err != nil || rec.Status != skill.StatusOK {
+		t.Fatalf("got %+v, %v", rec, err)
+	}
+	want := "https://r.example/{url}?key=[REDACTED:FELEK_TEST_SCRAPER_KEY]|Authorization: Bearer [REDACTED:FELEK_TEST_SCRAPER_KEY]\nX-Format: html"
+	if !strings.Contains(llmFake.system, want) {
+		t.Errorf("prompt lacks %q:\n%s", want, llmFake.system)
 	}
 }
