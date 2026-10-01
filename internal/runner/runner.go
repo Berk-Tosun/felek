@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -57,12 +58,23 @@ type Messenger interface {
 	Deliver(ctx context.Context, s skill.Skill, text string) ([]int64, error)
 }
 
+// Console prints Outputs; there is no Channel, so no Feedback comes back.
+type Console struct {
+	W io.Writer
+}
+
+// Deliver writes text to the console.
+func (c Console) Deliver(_ context.Context, _ skill.Skill, text string) ([]int64, error) {
+	_, err := fmt.Fprintln(c.W, text)
+	return nil, err
+}
+
 // Runner runs skills.
 type Runner struct {
-	Global    *config.Global
-	LLM       Chatter
-	Messenger Messenger
-	Now       func() time.Time // defaults to time.Now
+	Global     *config.Global
+	LLM        Chatter
+	Messengers map[string]Messenger // by output name; a skill's config picks one
+	Now        func() time.Time     // defaults to time.Now
 }
 
 // Run executes one Run of s. It returns an error only when no run could be started (invalid
@@ -102,6 +114,13 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 
 	env, envErr := sandbox.HostEnv(cfg.Env)
 	redact := redactor(env)
+	if envErr == nil && cfg.Webscraper.Enabled {
+		var ws []string
+		var key string
+		ws, key, envErr = WebscraperEnv(r.Global.Webscraper, cfg.Webscraper.Headers)
+		redact = redactor(append(env, key))
+		env = append(env, ws...)
+	}
 
 	logFile, err := os.Create(run.LogPath())
 	if err != nil {
@@ -136,7 +155,7 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 	// Deliver even when ctx is cancelled, so a stopped run still reports it failed.
 	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deliveryTimeout)
 	defer cancel()
-	ids, derr := r.Messenger.Deliver(dctx, s, text)
+	ids, derr := r.Messengers[cfg.Output].Deliver(dctx, s, text)
 	rec.Messages = ids
 	if derr != nil {
 		rec.DeliveryError = redact(derr.Error())
@@ -204,6 +223,37 @@ func (r *Runner) runScripts(ctx context.Context, s skill.Skill, cfg config.Skill
 		scripts = append(scripts, Script{Command: c, Stdout: stdout})
 	}
 	return scripts, nil
+}
+
+// WebscraperEnv is what scripts get for the webscraper: FELEK_WEBSCRAPER_URL, the url template
+// with {url} left in, and FELEK_WEBSCRAPER_HEADERS, one "Name: value" per line, sorted: the
+// global headers with the skill's on top, empty values dropped. {api_key} is filled in from
+// api_key_env, which is returned as NAME=value for redaction.
+func WebscraperEnv(w config.Webscraper, skillHeaders map[string]string) (env []string, key string, err error) {
+	value := ""
+	if w.APIKeyEnv != "" {
+		v, ok := os.LookupEnv(w.APIKeyEnv)
+		if !ok {
+			return nil, "", fmt.Errorf("webscraper: env %s is not set", w.APIKeyEnv)
+		}
+		value, key = v, w.APIKeyEnv+"="+v
+	}
+	fill := strings.NewReplacer("{api_key}", value).Replace
+	merged := maps.Clone(w.Headers)
+	if merged == nil {
+		merged = map[string]string{}
+	}
+	maps.Copy(merged, skillHeaders)
+	var headers []string
+	for _, name := range slices.Sorted(maps.Keys(merged)) {
+		if merged[name] != "" {
+			headers = append(headers, name+": "+fill(merged[name]))
+		}
+	}
+	return []string{
+		"FELEK_WEBSCRAPER_URL=" + fill(w.URL),
+		"FELEK_WEBSCRAPER_HEADERS=" + strings.Join(headers, "\n"),
+	}, key, nil
 }
 
 // lastLine is ": <last non-empty line>" of stderr, or "" when there is none.
@@ -280,20 +330,26 @@ func (rw *redactWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// New builds a Runner from the global config, reading secrets from the environment.
-func New(g *config.Global) (*Runner, *telegram.Bot, error) {
+// New builds a Runner from the global config, reading secrets from the environment. Console
+// Outputs go to console. The bot is nil when no telegram section is configured.
+func New(g *config.Global, console io.Writer) (*Runner, *telegram.Bot, error) {
 	apiKey, ok := os.LookupEnv(g.LLM.APIKeyEnv)
 	if !ok {
 		return nil, nil, fmt.Errorf("llm: env %s is not set", g.LLM.APIKeyEnv)
+	}
+	r := &Runner{
+		Global:     g,
+		LLM:        llm.New(g.LLM.BaseURL, g.LLM.Model, apiKey),
+		Messengers: map[string]Messenger{config.OutputConsole: Console{W: console}},
+	}
+	if !g.Telegram.Enabled() {
+		return r, nil, nil
 	}
 	token := os.Getenv(g.Telegram.TokenEnv)
 	if token == "" {
 		return nil, nil, fmt.Errorf("telegram: env %s is not set", g.Telegram.TokenEnv)
 	}
 	bot := telegram.NewBot(token)
-	return &Runner{
-		Global:    g,
-		LLM:       llm.New(g.LLM.BaseURL, g.LLM.Model, apiKey),
-		Messenger: &telegram.Messenger{Bot: bot, ChatID: g.Telegram.ChatID},
-	}, bot, nil
+	r.Messengers[config.OutputTelegram] = &telegram.Messenger{Bot: bot, ChatID: g.Telegram.ChatID}
+	return r, bot, nil
 }

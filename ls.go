@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -25,8 +27,12 @@ func cmdLs(configPath string, w io.Writer, now time.Time) error {
 	if !g.Sandbox {
 		fmt.Fprintln(w, "WARNING: sandbox disabled (sandbox: false); scripts run directly on this machine")
 	}
-	if len(skills) == 0 {
-		fmt.Fprintf(w, "no skills in %s (a skill is a folder with a SKILL.md)\n", g.SkillsDir)
+	missing, err := skill.Missing(g.SkillsDir)
+	if err != nil {
+		return err
+	}
+	if len(skills)+len(missing) == 0 {
+		fmt.Fprintln(w, "no skills added (felek add <path>, a folder with a SKILL.md)")
 		return nil
 	}
 
@@ -35,6 +41,9 @@ func cmdLs(configPath string, w io.Writer, now time.Time) error {
 	for _, s := range skills {
 		r := row(g, s, now)
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, r.schedule, r.next, r.last, r.status, strings.Join(r.notes, "; "))
+	}
+	for _, name := range slices.Sorted(maps.Keys(missing)) {
+		fmt.Fprintf(tw, "%s\t-\t-\t-\t-\tMISSING: no SKILL.md in %s\n", name, missing[name])
 	}
 	return tw.Flush()
 }
@@ -57,6 +66,9 @@ func row(g *config.Global, s skill.Skill, now time.Time) lsRow {
 			}
 		} else {
 			r.notes = append(r.notes, "manual only")
+		}
+		if cfg.Output == config.OutputConsole {
+			r.notes = append(r.notes, "console output")
 		}
 		if !g.Sandbox && len(cfg.Scripts) > 0 {
 			r.notes = append(r.notes, "UNSANDBOXED scripts")

@@ -21,27 +21,56 @@ func newSkill(t *testing.T) Skill {
 	return s
 }
 
-func TestDiscover(t *testing.T) {
+func TestAddDiscoverRemove(t *testing.T) {
 	s := newSkill(t)
-	root := filepath.Dir(s.Dir)
-	os.Mkdir(filepath.Join(root, "not-a-skill"), 0o755)
-	os.WriteFile(filepath.Join(root, "file.txt"), nil, 0o644)
+	reg := filepath.Join(t.TempDir(), "skills")
+	notSkill := t.TempDir()
 
-	skills, err := Discover(root)
-	if err != nil {
+	if skills, err := Discover(reg); err != nil || len(skills) != 0 {
+		t.Fatalf("empty registry: %v, %v", skills, err)
+	}
+	if _, err := Add(reg, notSkill); err == nil {
+		t.Error("Add of a folder without SKILL.md: expected error")
+	}
+	for range 2 { // adding twice is a no-op
+		if got, err := Add(reg, s.Dir); err != nil || got != s {
+			t.Fatalf("Add = %+v, %v; want %+v", got, err, s)
+		}
+	}
+	other := filepath.Join(t.TempDir(), "concerts")
+	os.MkdirAll(other, 0o755)
+	os.WriteFile(filepath.Join(other, "SKILL.md"), nil, 0o644)
+	if _, err := Add(reg, other); err == nil {
+		t.Error("Add of a second skill with the same name: expected error")
+	}
+
+	skills, err := Discover(reg)
+	if err != nil || len(skills) != 1 || skills[0] != s {
+		t.Errorf("Discover = %+v, %v; want [%+v]", skills, err, s)
+	}
+
+	os.Rename(s.Dir, s.Dir+"-moved")
+	missing, err := Missing(reg)
+	if err != nil || missing["concerts"] != s.Dir {
+		t.Errorf("Missing = %v, %v", missing, err)
+	}
+	if skills, _ := Discover(reg); len(skills) != 0 {
+		t.Errorf("moved skill still discovered: %+v", skills)
+	}
+
+	for _, bad := range []string{"nope", "../concerts", ""} {
+		if err := Remove(reg, bad); err == nil {
+			t.Errorf("Remove(%q): expected error", bad)
+		}
+	}
+	if err := Remove(reg, "concerts"); err != nil {
 		t.Fatal(err)
 	}
-	if len(skills) != 1 || skills[0] != s {
-		t.Errorf("got %+v, want [%+v]", skills, s)
+	if _, err := os.Stat(filepath.Join(s.Dir+"-moved", "SKILL.md")); err != nil {
+		t.Error("Remove must leave the skill folder alone")
 	}
-
-	if _, err := Find(root, "concerts"); err != nil {
-		t.Error(err)
-	}
-	for _, bad := range []string{"not-a-skill", "../concerts", ""} {
-		if _, err := Find(root, bad); err == nil {
-			t.Errorf("Find(%q): expected error", bad)
-		}
+	if missing, _ := Missing(reg); len(missing) != 0 {
+		t.Errorf("still listed after Remove: %v", missing)
 	}
 }
 

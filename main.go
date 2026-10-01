@@ -29,7 +29,9 @@ Usage:
 Commands:
   serve          run schedules, collect feedback
   ls             list skills, schedule, next run, last status, config errors
-  run <skill>    run now, delivered like a scheduled run
+  add <path>     add the skill folder at path: serve schedules it, collects its feedback
+  remove <skill> remove an added skill; its folder is untouched
+  run <path>     run the skill folder at path now, delivered like a scheduled run
 
 Flags:
   --config <path>  global config (default ~/.config/felek/config.yaml)
@@ -66,9 +68,13 @@ func cli(args []string, stdout, stderr io.Writer) int {
 	cmd, rest := fs.Arg(0), fs.Args()[min(1, fs.NArg()):]
 	switch {
 	case cmd == "serve" && len(rest) == 0:
-		err = cmdServe(path, stderr)
+		err = cmdServe(path, stdout, stderr)
 	case cmd == "ls" && len(rest) == 0:
 		err = cmdLs(path, stdout, time.Now())
+	case cmd == "add" && len(rest) == 1:
+		err = cmdAdd(path, rest[0], stdout)
+	case cmd == "remove" && len(rest) == 1:
+		err = cmdRemove(path, rest[0])
 	case cmd == "run" && len(rest) == 1:
 		err = cmdRun(path, rest[0], stdout, stderr)
 	default:
@@ -102,9 +108,9 @@ func resolveConfig(flagValue string) (string, error) {
 	return filepath.Abs(path)
 }
 
-func cmdServe(configPath string, stderr io.Writer) error {
+func cmdServe(configPath string, stdout, stderr io.Writer) error {
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	srv, err := serve.New(configPath, log)
+	srv, err := serve.New(configPath, log, stdout)
 	if err != nil {
 		return err
 	}
@@ -113,18 +119,42 @@ func cmdServe(configPath string, stderr io.Writer) error {
 	return srv.Serve(ctx)
 }
 
-var errRunFailed = errors.New("run failed")
-
-func cmdRun(configPath, name string, stdout, stderr io.Writer) error {
+func cmdAdd(configPath, skillPath string, stdout io.Writer) error {
 	g, err := config.Load(configPath)
 	if err != nil {
 		return err
 	}
-	r, _, err := runner.New(g)
+	s, err := skill.Add(g.SkillsDir, skillPath)
 	if err != nil {
 		return err
 	}
-	s, err := skill.Find(g.SkillsDir, name)
+	if _, err := g.LoadSkill(s.Dir); err != nil {
+		fmt.Fprintln(stdout, "warning:", err)
+	}
+	fmt.Fprintf(stdout, "added %s: %s\n", s.Name, s.Dir)
+	return nil
+}
+
+func cmdRemove(configPath, name string) error {
+	g, err := config.Load(configPath)
+	if err != nil {
+		return err
+	}
+	return skill.Remove(g.SkillsDir, name)
+}
+
+var errRunFailed = errors.New("run failed")
+
+func cmdRun(configPath, skillPath string, stdout, stderr io.Writer) error {
+	g, err := config.Load(configPath)
+	if err != nil {
+		return err
+	}
+	r, _, err := runner.New(g, stdout)
+	if err != nil {
+		return err
+	}
+	s, err := skill.Open(skillPath)
 	if err != nil {
 		return err
 	}
@@ -134,9 +164,6 @@ func cmdRun(configPath, name string, stdout, stderr io.Writer) error {
 	run, rec, err := r.Run(ctx, s, runner.TriggerManual)
 	if err != nil {
 		return err
-	}
-	if out, err := os.ReadFile(filepath.Join(run.Dir, "output.md")); err == nil {
-		fmt.Fprintf(stdout, "%s\n", out)
 	}
 	fmt.Fprintf(stderr, "\n%s: %s · %d tokens\n", run.Dir, rec.Status, rec.Usage.TotalTokens)
 	if rec.DeliveryError != "" {

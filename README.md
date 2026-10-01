@@ -83,9 +83,10 @@ That is the end of the first iteration loop. I have actively used the skill and 
 A skill is just a folder. felek keeps everything it owns in a `felek/` subfolder, so the skill stays portable: any harness can use it, and deleting `felek/` makes it a plain skill again.
 
 ```
-~/.config/felek/config.yaml      # skills_dir, llm, telegram, defaults, sandbox
+~/.config/felek/config.yaml      # llm, telegram (optional), webscraper (optional), defaults, sandbox
+~/.config/felek/skills/          # managed by felek add/remove: one symlink per added skill
 
-<skills_dir>/track-concerts/
+~/anywhere/track-concerts/
   SKILL.md  scraper.py  ...      # the portable skill, any helper files
   felek/                         # felek's part, removable
     config.yaml                  # schedule, scripts, context, network, env
@@ -120,7 +121,9 @@ Usage:
 Commands:
   serve          run schedules, collect feedback
   ls             list skills, schedule, next run, last status, config errors
-  run <skill>    run now, delivered like a scheduled run
+  add <path>     add the skill folder at path: serve schedules it, collects its feedback
+  remove <skill> remove an added skill; its folder is untouched
+  run <path>     run the skill folder at path now, delivered like a scheduled run
 
 Flags:
   --config <path>  global config (default ~/.config/felek/config.yaml)
@@ -136,16 +139,20 @@ Unknown keys are errors, so typos show up in `felek ls` instead of being silentl
 ### Global: `~/.config/felek/config.yaml`
 
 ```yaml
-skills_dir: ~/skills               # every folder in it with a SKILL.md is a skill; relative paths are relative to this file
-
 llm:                               # any OpenAI-compatible Chat Completions API
   base_url: https://openrouter.ai/api/v1
   model: anthropic/claude-sonnet-5
   api_key_env: OPENROUTER_API_KEY  # name of the env var holding the key, never the key itself
 
-telegram:
+telegram:                          # optional; needed by skills with output: telegram (the default)
   token_env: TELEGRAM_BOT_TOKEN    # name of the env var holding the bot token
   chat_id: -1001234567890          # a private group with Topics enabled
+
+webscraper:                        # optional fetch service for scripts of skills with webscraper: true
+  url: https://r.jina.ai/{url}       # {url} is left for the script to fill in; {api_key} is filled in by felek
+  api_key_env: JINA_API_KEY          # optional
+  headers:
+    Authorization: Bearer {api_key}
 
 sandbox: true                      # default; `false` runs scripts unsandboxed, recorded in run.yaml and flagged by `felek ls`
 
@@ -166,6 +173,10 @@ scripts:                  # run in order before the LLM call: `sh -c` in the ski
 context: [datetime]       # facts added to the prompt; datetime = current local date and time
 network: true             # network access for scripts (default false)
 env: [SCRAPER_API_KEY]    # env vars passed to scripts; their values are redacted from run.log, output.md and messages
+webscraper: true          # scripts get FELEK_WEBSCRAPER_URL and FELEK_WEBSCRAPER_HEADERS ("Name: value" lines); needs network: true
+                          # or a mapping adding headers to the global ones ("" drops one):
+                          # webscraper: {headers: {X-Return-Format: html}}
+output: telegram          # telegram (default): the skill's topic, replies become feedback; console: printed to stdout of felek run / serve
 ```
 
 Each setting replaces the default as a whole (`scripts: []` means no scripts).
