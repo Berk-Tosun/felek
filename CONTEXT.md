@@ -17,7 +17,7 @@ A command a Skill declares to run, sandboxed, before the LLM call; its stdout is
 _Avoid_: tool, hook, pre-step
 
 **Context**:
-Facts a Skill explicitly opts in to receive at the start of each Run (e.g. current date and time), declared by the Skill.
+Facts given to the model at the start of each Run (e.g. current date and time). `datetime` is on by default; a Skill can declare its own list or none.
 _Avoid_: preamble, injection
 
 **Output**:

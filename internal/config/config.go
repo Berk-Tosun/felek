@@ -78,7 +78,7 @@ type Skill struct {
 	Scripts    []string        `yaml:"scripts"`
 	Type       string          `yaml:"type"`          // "" | filter
 	MaxOutput  int             `yaml:"max_output_kb"` // stdout per script, in KB; more fails the run
-	Context    []string        `yaml:"context"`
+	Context    []string        `yaml:"context"`       // default [datetime]; `context: []` opts out
 	Network    bool            `yaml:"network"`
 	Env        []string        `yaml:"env"`
 	Webscraper SkillWebscraper `yaml:"webscraper"` // scripts get the global webscraper as FELEK_WEBSCRAPER_*
@@ -126,7 +126,7 @@ func DefaultPath() (string, error) {
 
 // Load reads and validates the global config.
 func Load(path string) (*Global, error) {
-	g := Global{Sandbox: true}
+	g := Global{Sandbox: true, Defaults: Skill{Context: []string{"datetime"}}}
 	if err := decodeFile(path, &g); err != nil {
 		return nil, err
 	}
