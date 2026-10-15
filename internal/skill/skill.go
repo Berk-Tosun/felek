@@ -266,7 +266,8 @@ type Record struct {
 	Model         string    `yaml:"model"`
 	Sandbox       bool      `yaml:"sandbox"`
 	Usage         Usage     `yaml:"usage"`
-	Messages      []int64   `yaml:"messages,flow"` // delivered Messenger message ids
+	Messages      []int64   `yaml:"messages,flow"`    // delivered Messenger message ids
+	Silent        bool      `yaml:"silent,omitempty"` // quiet skill, nothing to report: nothing was sent
 	DeliveryError string    `yaml:"delivery_error,omitempty"`
 }
 

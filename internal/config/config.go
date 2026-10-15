@@ -74,15 +74,16 @@ func (t Telegram) Enabled() bool { return t != Telegram{} }
 // Skill is a skill's felek/config.yaml. Fields it sets override the global defaults; fields
 // it omits keep them.
 type Skill struct {
-	Type       string          `yaml:"type"` // "" | filter
 	Schedule   string          `yaml:"schedule"`
 	Scripts    []string        `yaml:"scripts"`
+	Type       string          `yaml:"type"`          // "" | filter
 	MaxOutput  int             `yaml:"max_output_kb"` // stdout per script, in KB; more fails the run
 	Context    []string        `yaml:"context"`
 	Network    bool            `yaml:"network"`
 	Env        []string        `yaml:"env"`
-	Output     string          `yaml:"output"`     // telegram (default) | console
 	Webscraper SkillWebscraper `yaml:"webscraper"` // scripts get the global webscraper as FELEK_WEBSCRAPER_*
+	Quiet      bool            `yaml:"quiet"`      // send nothing when there is nothing to report; failures are always sent
+	Output     string          `yaml:"output"`     // telegram (default) | console
 }
 
 // SkillWebscraper is a skill's `webscraper:`, either `true` or a mapping whose headers are added

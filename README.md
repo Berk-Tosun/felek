@@ -2,11 +2,26 @@
 
 ## Motivation
 
-Personal agent servers are doing too much. LLMs are all about feedback. To make good use of them, you have to keep them under control and have good, detailed instructions. That is it. However, no one can perfectly describe a skill the first time; it requires iterations.
+LLMs are all about feedback, and the most crucial feedback is from us, humans.
+There are many personal agents available but they all lack
+a streamlined way to incorporate human feedback.
 
-felek is a skill runner that allows you to continuously improve your agentic skills. While using your skills, you refine them until they do exactly what you want.
+Agentic systems tend to get stuck in loops and go off track in the absence of human feedback. For simpler tasks, a good output can be more reliably achieved in a single LLM call. The key is a well defined instruction (skill) for the LLM.
 
-Refining skills is straightforward in a development environment and no tooling is required; felek is designed to tackle scheduled, async tasks. It is complementary to agent harnesses like Claude Code, not a replacement: you write skills there, felek runs them on a schedule and collects your feedback.
+felek is a skill runner that allows you to continuously improve your agentic skills. While using your skills, you refine them until they do exactly what you want. No one can perfectly describe a skill the first time; it requires iterations. felek makes the process easy and straightforward.
+
+Refining skills is simple in a development environment, you can correct it right then and no extra tooling like felek is required. felek is designed to tackle scheduled, async tasks. felek is complementary to agent harnesses like Claude Code, not a replacement: you develop skills in your preferred way, felek runs them on a schedule and collects your feedback, enabling you to further develop them.
+
+## Features
+- Quick to set up
+- Minimal
+  - Single Go executable, <30 MB
+  - Light on hardware: <100 MB RAM
+  - No database, no hidden state, only human-readable text files
+  - Easy and fast to set up
+- Sandboxed execution
+- You are in complete control, no hidden operations
+- Opinated with sensible defaults
 
 ## Example (Get Started)
 
@@ -65,7 +80,7 @@ track-concerts/
   felek/
     config.yaml
     channel.yaml
-    runs/
+    runs/    <-- everyone run is recorded in detail
       20260901-0800/
         output.md
         feedback.md
@@ -84,7 +99,6 @@ A skill is just a folder. felek keeps everything it owns in a `felek/` subfolder
 
 ```
 ~/.config/felek/config.yaml      # llm, telegram (optional), webscraper (optional), defaults, sandbox
-~/.config/felek/skills/          # managed by felek add/remove: one symlink per added skill
 
 ~/anywhere/track-concerts/
   SKILL.md  scraper.py  ...      # the portable skill, any helper files
@@ -100,18 +114,6 @@ A skill is just a folder. felek keeps everything it owns in a `felek/` subfolder
 ```
 
 Every file is plain text. No database, no hidden state. Secrets live in environment variables only; configs refer to them by name.
-
-## Features
-- Minimal
-  - Single Go executable, <30 MB
-  - Light on hardware: <100 MB RAM
-  - No database, no hidden state, only human-readable text files
-  - Easy and fast to set up
-  - Works with any OpenAI-compatible API, hosted or local
-- Sandboxed execution
-- You are in complete control, no hidden operations
-- Every run sends exactly one message: the output, or why it failed
-
 ## CLI
 ```
 felek - tame your personal assistant for recurring tasks
@@ -168,10 +170,10 @@ Telegram setup: create a group, enable Topics, add the bot (from @BotFather) and
 Optional. Without it the skill uses the defaults and runs only via `felek run`.
 
 ```yaml
-type: filter              # optional; see "Filter skills" below. Without a type, the model's reply is the output
 schedule: "0 8 * * 5"     # cron, local time: 5 fields, or @daily / @hourly / ...; omit for manual-only
 scripts:                  # run in order before the LLM call: `sh -c` in the skill dir, sandboxed, 2 min timeout
   - python scraper.py     # stdout goes into the prompt; stderr only into run.log (up to 1 MB)
+type: filter              # see "Filter skills" below; without a type, the model's reply is the output
 max_output_kb: 128        # stdout per script (default 128); more fails the run
 context: [datetime]       # facts added to the prompt; datetime = current local date and time
 network: true             # network access for scripts (default false)
@@ -179,6 +181,7 @@ env: [SCRAPER_API_KEY]    # env vars passed to scripts; their values are redacte
 webscraper: true          # scripts get FELEK_WEBSCRAPER_URL and FELEK_WEBSCRAPER_HEADERS ("Name: value" lines); needs network: true
                           # or a mapping adding headers to the global ones ("" drops one):
                           # webscraper: {headers: {X-Return-Format: html}}
+quiet: true               # send nothing when there is nothing to report (empty reply, or a filter that kept nothing); failures are always sent
 output: telegram          # telegram (default): the skill's topic, replies become feedback; console: printed to stdout of felek run / serve
 ```
 
@@ -188,13 +191,13 @@ A run is: scripts, then exactly one LLM call, whose answer is delivered. There a
 
 ### Filter skills
 
-Most recurring tasks pick a few items out of many: concerts, news, entries. With `type: filter`, the last script prints one JSON item per line:
+Most recurring tasks pick a few items out of many: concerts, news, entries. With `type: filter`, the last script has to generate a standardized output: it prints one JSON item per line:
 
 ```json
 {"title": "Iron Maiden", "url": "https://...", "text": "Friday, Paris", "venue": "..."}
 ```
 
-`title` is required; `text` is what you get if the item is kept (a preview, say); other fields are for the model only. The model only decides keep or skip, with a reason, and felek writes the message: the kept items, then the skipped ones, one line each (collapsed in Telegram):
+`title` is required; `text` is what you get if the item is kept (a preview, say); other fields are flexible and for the LLM only. The model only decides to keep or skip, with a reason, and felek writes the message: the kept items, then the skipped ones, one line each (collapsed in Telegram):
 
 ```
 #1 **Iron Maiden**
@@ -207,16 +210,18 @@ Friday, Paris
 
 So you can correct both kinds of mistakes. Reply `-1` (should not be here) or `+2` (should be), optionally with a note: `+2, she covers AC/DC now`. Items you don't mention count as correct, and `felek ls` shows precision and recall over the runs in `felek/runs/`.
 
-## The Name - felek
+## The Project Name - felek
 
-> Açmadı gönlüm felek tâ bağrumı kan etmedi\
+> Açmadı gönlüm **felek** tâ bağrumı kan etmedi\
 > Kalmadı hurrem meni tâ zâr ü giryân etmedi
 >
 > Fuzuli
 
-In Ottoman and Islamic cosmology, felek refers to the concentric, revolving spheres of the heavens. Because these spheres rotate with absolute mathematical precision, the felek was viewed as the primary hardware running the cosmic clock. Every tick of time, every day passed, and every event that occurred was "logged" by a full or partial revolution of the wheel. To look at a historical timeline was to look at the continuous, sequential output log of the felek's rotation.
+In Ottoman and Islamic cosmology, felek refers to the concentric, revolving spheres of the heavens. Because these spheres rotate with absolute mathematical precision, the felek was viewed as the primary machine running the cosmic clock. Every tick of time, every day passed, and every event that occurred was recorded by its revolutions.
 
-Felek is often personified in Turkish folklore and literature as an unpredictable, sometimes cruel force that controls human luck. However the challenges are not for being beaten down; it’s about earning the ultimate maturity and resilience.
+Felek is often personified in Turkish folklore and literature as a fickle, sometimes cruel force that controls human luck. However the difficulties laid out by felek are not about senseless suffering; it’s a reminder of the fleeting nature of the world. A popular positive perspective is earning the ultimate maturity and resilience as one overcomes the challenges of felek.
+
+Western culture mirrors these concepts through the allegorical figures of Lady Fortune and the Wheel of Fortune.
 
 ## License
 

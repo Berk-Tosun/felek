@@ -15,16 +15,16 @@ Not in alpha:
 ## Layout
 
 ```
-~/.config/felek/config.yaml      # llm, telegram (optional), webscraper (optional), defaults, sandbox
+~/.config/felek/config.yaml      # llm, then optional: telegram, webscraper, sandbox, defaults
 ~/.config/felek/skills/<skill>   # symlink to an added skill's folder, written by felek add/remove
 <anywhere>/<skill>/
   SKILL.md                       # the skill: instructions being refined
   ...                            # any helper files/scripts, any language
   felek/                         # everything felek owns; delete it and the skill is plain again
-    config.yaml                  # type, schedule, scripts, max_output_kb, context, network, env, output, webscraper, patch
+    config.yaml                  # schedule, scripts, type, max_output_kb, context, network, env, webscraper, quiet, output, patch
     channel.yaml                 # written by felek: Telegram topic id
     runs/<YYYYMMDD-HHMM>/
-      output.md                  # exactly what was delivered
+      output.md                  # exactly what was delivered (or would have been, for a silent run)
       feedback.md                # user replies, appended with timestamps
       run.log                    # full prompt + transcript
       run.yaml                   # status, usage, trigger, delivered message ids
@@ -47,6 +47,7 @@ Scripts first, then exactly one LLM call; no tools, no agent loop (ADR 0002). On
 - `type: filter` (ADR 0004): the last script prints one JSON Item per line (`title`, optional `url`, optional `text` delivered if kept; other fields for the model only); earlier scripts' stdout is context as usual. The prompt lists the Items as `<item n="1">` and asks for a JSON array of `{n, keep, reason}` instead of the final line. A reply that isn't exactly one Verdict per Item fails the run; no Items means no LLM call. felek renders the Output: kept Items as `#n **title**`, url, text; then `> skipped` and `> #n title · reason` lines (collapsed in Telegram). Without a type, the model's reply is the Output.
 - Webscraper: a fetch service (e.g. Jina Reader) configured once in the global `webscraper:` (`url` with `{url}`, `api_key_env`, `headers`; `{api_key}` is filled in). A skill with `webscraper: true`, or `webscraper: {headers: {...}}` to add or override (`""` drops) headers for that skill, e.g. the return format its script parses (needs `network: true`), gets `FELEK_WEBSCRAPER_URL` (template, `{url}` left for the script) and `FELEK_WEBSCRAPER_HEADERS` (one `Name: value` per line). The key is redacted like `env:`; unset key fails the run before scripts.
 - Every run sends exactly one message: the output, or `❌ <skill> failed: <reason>`. Logs are never sent.
+- `quiet: true` (ADR 0005): a run with nothing to report sends nothing: a filter skill that kept no Item, or a skill without a type whose model replied empty (the prompt adds a line saying so). Failures are always sent. `run.yaml` records `silent: true`; `felek ls` notes it.
 - `output: telegram` (default) delivers to the skill's Channel; `output: console` prints to stdout of `felek run` / `felek serve` and collects no feedback. Telegram is required only by skills that output to it.
 - Missed schedules (machine off) are skipped. A tick while the skill is still running is skipped.
 
@@ -91,9 +92,9 @@ Sends `SKILL.md`, helper files and all feedback in `felek/runs/` to the LLM and 
 
 to be refined but should look similar:
 ```yaml
-type: filter
 schedule: "0 8 * * *"
 scripts: [python scraper.py]
+type: filter
 context: [datetime]
 network: true
 output: console

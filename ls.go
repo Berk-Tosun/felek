@@ -101,6 +101,9 @@ func row(g *config.Global, s skill.Skill, now time.Time) lsRow {
 	if rec.DeliveryError != "" {
 		r.notes = append(r.notes, "delivery failed")
 	}
+	if rec.Silent {
+		r.notes = append(r.notes, "nothing to report")
+	}
 	return r
 }
 
