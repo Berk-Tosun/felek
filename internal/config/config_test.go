@@ -162,6 +162,9 @@ func TestLoadSkillErrors(t *testing.T) {
 		"unknown ctx":     `context: [weather]`,
 		"unknown field":   `schedul: "0 8 * * *"`,
 		"bad env":         `env: ["A=B"]`,
+		"unknown type":    `type: digest`,
+		"filter no items": `type: filter`,
+		"negative output": `max_output_kb: -1`,
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -171,6 +174,17 @@ func TestLoadSkillErrors(t *testing.T) {
 				t.Error("expected error")
 			}
 		})
+	}
+
+	filter := t.TempDir()
+	write(t, filepath.Join(filter, "felek", "config.yaml"), "type: filter\nscripts: [python scraper.py]")
+	if s, err := g.LoadSkill(filter); err != nil || s.Type != TypeFilter || s.MaxOutput != DefaultMaxOutputKB {
+		t.Errorf("filter skill: %+v, %v", s, err)
+	}
+	big := t.TempDir()
+	write(t, filepath.Join(big, "felek", "config.yaml"), "max_output_kb: 512")
+	if s, err := g.LoadSkill(big); err != nil || s.MaxOutput != 512 {
+		t.Errorf("max_output_kb: %+v, %v", s, err)
 	}
 
 	dir := t.TempDir()

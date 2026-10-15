@@ -1,3 +1,7 @@
+---
+status: superseded by ADR-0004
+---
+
 # Item feedback is a skill convention, not a felek feature
 
 For an Output that lists items, Feedback on single items ("12 good, 4 bad") works by convention: the Skill's script gives each item a stable id (e.g. a rank), and `SKILL.md` tells the model to prefix each item in the Output with it. felek parses neither script output nor Feedback; `output.md` and `feedback.md` sit side by side in the Run folder, which is enough to resolve the ids later.

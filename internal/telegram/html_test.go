@@ -27,6 +27,7 @@ func TestToHTML(t *testing.T) {
 		"bullets":           {"- one\n  * two\n+ three", "• one\n  • two\n• three"},
 		"rule":              {"a\n---\nb", "a\n──────────\nb"},
 		"quote":             {"> said\n> twice\nafter", "<blockquote>said\ntwice</blockquote>\nafter"},
+		"long quote":        {"> a\n> b\n> c\n> d", "<blockquote expandable>a\nb\nc\nd</blockquote>"},
 		"unicode":           {"**Çok güzel** ✓ _şarkı_", "<b>Çok güzel</b> ✓ <i>şarkı</i>"},
 		"fence":             {"```go\nif a < b {\n**x**\n```\nafter", "<pre><code class=\"language-go\">if a &lt; b {\n**x**</code></pre>\nafter"},
 		"fence no lang":     {"```\nx\n```", "<pre>x</pre>"},

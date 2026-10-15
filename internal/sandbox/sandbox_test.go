@@ -50,6 +50,16 @@ func TestRunTruncates(t *testing.T) {
 	}
 }
 
+func TestRunStderrHasItsOwnCap(t *testing.T) {
+	res, err := Run(context.Background(), Spec{Dir: t.TempDir()}, "head -c 1000 /dev/zero | tr '\\0' e >&2", time.Second, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Truncated || len(res.Stderr) != 1000 {
+		t.Errorf("stderr is capped at MaxStderr, not the stdout limit: truncated=%v len=%d", res.Truncated, len(res.Stderr))
+	}
+}
+
 func TestHostEnv(t *testing.T) {
 	t.Setenv("FELEK_A", "1")
 	env, err := HostEnv([]string{"FELEK_A"})
