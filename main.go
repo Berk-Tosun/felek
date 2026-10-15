@@ -150,7 +150,7 @@ func cmdRun(configPath, skillPath string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	r, _, err := runner.New(g, stdout)
+	r, _, err := runner.New(g, stdout, slog.New(slog.NewTextHandler(stderr, nil)))
 	if err != nil {
 		return err
 	}
@@ -161,11 +161,10 @@ func cmdRun(configPath, skillPath string, stdout, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	run, rec, err := r.Run(ctx, s, runner.TriggerManual)
+	_, rec, err := r.Run(ctx, s, runner.TriggerManual)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stderr, "\n%s: %s · %d tokens\n", run.Dir, rec.Status, rec.Usage.TotalTokens)
 	if rec.DeliveryError != "" {
 		return fmt.Errorf("delivery failed: %s", rec.DeliveryError)
 	}

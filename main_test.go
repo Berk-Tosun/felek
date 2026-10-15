@@ -99,7 +99,7 @@ func TestCLIRun(t *testing.T) {
 	if stdout != "Iron Maiden on Friday.\n" {
 		t.Errorf("stdout = %q", stdout)
 	}
-	assertContains(t, stderr, ": ok · 7 tokens")
+	assertContains(t, stderr, "msg=\"running script\"", "msg=\"calling llm\"", "status=ok tokens=7")
 	system, _ := f.system.Load().(string)
 	assertContains(t, system, "Say hi.", "Current date and time:", "<script-output command=\"echo found: Iron Maiden\">\nfound: Iron Maiden\n")
 

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"slices"
@@ -75,6 +76,7 @@ type Runner struct {
 	LLM        Chatter
 	Messengers map[string]Messenger // by output name; a skill's config picks one
 	Now        func() time.Time     // defaults to time.Now
+	Log        *slog.Logger         // progress between steps; nil logs nothing
 }
 
 // Run executes one Run of s. It returns an error only when no run could be started (invalid
@@ -90,6 +92,11 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 		return skill.Run{}, skill.Record{}, fmt.Errorf("%s: %w", s.Name, err)
 	}
 	defer unlock()
+	log := r.Log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	log = log.With("skill", s.Name)
 
 	now := time.Now
 	if r.Now != nil {
@@ -111,6 +118,8 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 	if err := run.SetRecord(rec); err != nil {
 		return run, rec, err
 	}
+	log = log.With("run", run.Name())
+	log.Info("run started", "trigger", trigger, "dir", run.Dir)
 
 	env, envErr := sandbox.HostEnv(cfg.Env)
 	redact := redactor(env)
@@ -127,11 +136,11 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 		return run, rec, err
 	}
 	defer logFile.Close()
-	log := &redactWriter{w: logFile, redact: redact}
+	runLog := &redactWriter{w: logFile, redact: redact}
 
 	text, usage, runErr := "", llm.Usage{}, envErr
 	if envErr == nil {
-		text, usage, runErr = r.execute(ctx, s, cfg, env, started, redact, log)
+		text, usage, runErr = r.execute(ctx, s, cfg, env, started, redact, runLog, log)
 	}
 	rec.Usage = skill.Usage(usage)
 
@@ -141,7 +150,7 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 			reason = "interrupted (felek stopped)"
 		}
 		reason = redact(reason)
-		fmt.Fprintf(log, "\n=== failed ===\n%s\n", reason)
+		fmt.Fprintf(runLog, "\n=== failed ===\n%s\n", reason)
 		rec.Status, rec.Error = skill.StatusFailed, reason
 		text = fmt.Sprintf("❌ %s failed: %s", s.Name, reason)
 	} else {
@@ -149,9 +158,10 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 	}
 	text = redact(text)
 	if err := run.WriteOutput(text); err != nil {
-		fmt.Fprintf(log, "\nwriting output.md: %v\n", err)
+		fmt.Fprintf(runLog, "\nwriting output.md: %v\n", err)
 	}
 
+	log.Info("delivering", "output", cfg.Output)
 	// Deliver even when ctx is cancelled, so a stopped run still reports it failed.
 	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deliveryTimeout)
 	defer cancel()
@@ -161,27 +171,38 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 		rec.DeliveryError = redact(derr.Error())
 	}
 	rec.Finished = now().Truncate(time.Second)
+	attrs := []any{"status", rec.Status, "tokens", rec.Usage.TotalTokens, "took", now().Sub(started).Round(time.Millisecond)}
+	if rec.Error != "" {
+		attrs = append(attrs, "err", rec.Error)
+	}
+	if rec.DeliveryError != "" {
+		attrs = append(attrs, "delivery_error", rec.DeliveryError)
+	}
+	log.Info("run finished", attrs...)
 	return run, rec, run.SetRecord(rec)
 }
 
-func (r *Runner) execute(ctx context.Context, s skill.Skill, cfg config.Skill, env []string, now time.Time, redact func(string) string, log io.Writer) (string, llm.Usage, error) {
+func (r *Runner) execute(ctx context.Context, s skill.Skill, cfg config.Skill, env []string, now time.Time, redact func(string) string, runLog io.Writer, log *slog.Logger) (string, llm.Usage, error) {
 	instructions, err := s.Instructions()
 	if err != nil {
 		return "", llm.Usage{}, err
 	}
-	scripts, err := r.runScripts(ctx, s, cfg, env, redact, log)
+	scripts, err := r.runScripts(ctx, s, cfg, env, redact, runLog, log)
 	if err != nil {
 		return "", llm.Usage{}, err
 	}
 
 	system := Prompt(instructions, cfg.Context, now, scripts)
-	section(log, "system", system)
-	section(log, "user", UserMessage)
+	section(runLog, "system", system)
+	section(runLog, "user", UserMessage)
+	log.Info("calling llm", "model", r.Global.LLM.Model, "prompt_bytes", len(system))
+	start := time.Now()
 	reply, usage, err := r.LLM.Chat(ctx, []llm.Message{{Role: "system", Content: system}, {Role: "user", Content: UserMessage}})
 	if err != nil {
 		return "", usage, err
 	}
-	section(log, fmt.Sprintf("assistant · %d tokens", usage.TotalTokens), reply)
+	log.Info("llm replied", "tokens", usage.TotalTokens, "took", time.Since(start).Round(time.Millisecond))
+	section(runLog, fmt.Sprintf("assistant · %d tokens", usage.TotalTokens), reply)
 	out := strings.TrimSpace(reply)
 	if out == "" {
 		return "", usage, errors.New("the model returned an empty message")
@@ -191,7 +212,7 @@ func (r *Runner) execute(ctx context.Context, s skill.Skill, cfg config.Skill, e
 
 // runScripts runs the skill's scripts in order and returns their stdout, redacted. Any script
 // that fails, times out or writes too much fails the run before the LLM is called.
-func (r *Runner) runScripts(ctx context.Context, s skill.Skill, cfg config.Skill, env []string, redact func(string) string, log io.Writer) ([]Script, error) {
+func (r *Runner) runScripts(ctx context.Context, s skill.Skill, cfg config.Skill, env []string, redact func(string) string, runLog io.Writer, log *slog.Logger) ([]Script, error) {
 	if len(cfg.Scripts) == 0 {
 		return nil, nil
 	}
@@ -202,15 +223,18 @@ func (r *Runner) runScripts(ctx context.Context, s skill.Skill, cfg config.Skill
 		}
 	}
 	var scripts []Script
-	for _, c := range cfg.Scripts {
+	for i, c := range cfg.Scripts {
+		log.Info("running script", "n", fmt.Sprintf("%d/%d", i+1, len(cfg.Scripts)), "command", c)
+		start := time.Now()
 		res, err := sandbox.Run(ctx, spec, c, ScriptTimeout, MaxScriptOutput)
 		if err != nil {
 			return nil, fmt.Errorf("script %q: %w", c, err)
 		}
+		log.Info("script done", "command", c, "exit", res.ExitCode, "stdout_bytes", len(res.Stdout), "took", time.Since(start).Round(time.Millisecond))
 		stdout, stderr := redact(res.Stdout), redact(res.Stderr)
-		section(log, fmt.Sprintf("script %s · exit %d", c, res.ExitCode), stdout)
+		section(runLog, fmt.Sprintf("script %s · exit %d", c, res.ExitCode), stdout)
 		if stderr != "" {
-			section(log, "stderr", stderr)
+			section(runLog, "stderr", stderr)
 		}
 		switch {
 		case res.TimedOut:
@@ -331,8 +355,9 @@ func (rw *redactWriter) Write(p []byte) (int, error) {
 }
 
 // New builds a Runner from the global config, reading secrets from the environment. Console
-// Outputs go to console. The bot is nil when no telegram section is configured.
-func New(g *config.Global, console io.Writer) (*Runner, *telegram.Bot, error) {
+// Outputs go to console; progress goes to log. The bot is nil when no telegram section is
+// configured.
+func New(g *config.Global, console io.Writer, log *slog.Logger) (*Runner, *telegram.Bot, error) {
 	apiKey, ok := os.LookupEnv(g.LLM.APIKeyEnv)
 	if !ok {
 		return nil, nil, fmt.Errorf("llm: env %s is not set", g.LLM.APIKeyEnv)
@@ -341,6 +366,7 @@ func New(g *config.Global, console io.Writer) (*Runner, *telegram.Bot, error) {
 		Global:     g,
 		LLM:        llm.New(g.LLM.BaseURL, g.LLM.Model, apiKey),
 		Messengers: map[string]Messenger{config.OutputConsole: Console{W: console}},
+		Log:        log,
 	}
 	if !g.Telegram.Enabled() {
 		return r, nil, nil
