@@ -89,13 +89,14 @@ A skill is just a folder. felek keeps everything it owns in a `felek/` subfolder
 ~/anywhere/track-concerts/
   SKILL.md  scraper.py  ...      # the portable skill, any helper files
   felek/                         # felek's part, removable
-    config.yaml                  # schedule, scripts, context, network, env
+    config.yaml                  # type, schedule, scripts, context, network, env
     channel.yaml                 # managed by felek: Topic id
     runs/20261118-0800/
       output.md                  # exactly what was delivered
       feedback.md                # your replies
       run.log                    # full prompt and transcript
       run.yaml                   # status, usage, trigger
+      items.yaml                 # filter skills: each item and the model's verdict
 ```
 
 Every file is plain text. No database, no hidden state. Secrets live in environment variables only; configs refer to them by name.
@@ -167,9 +168,11 @@ Telegram setup: create a group, enable Topics, add the bot (from @BotFather) and
 Optional. Without it the skill uses the defaults and runs only via `felek run`.
 
 ```yaml
+type: filter              # optional; see "Filter skills" below. Without a type, the model's reply is the output
 schedule: "0 8 * * 5"     # cron, local time: 5 fields, or @daily / @hourly / ...; omit for manual-only
 scripts:                  # run in order before the LLM call: `sh -c` in the skill dir, sandboxed, 2 min timeout
-  - python scraper.py     # stdout goes into the prompt; stderr only into run.log
+  - python scraper.py     # stdout goes into the prompt; stderr only into run.log (up to 1 MB)
+max_output_kb: 128        # stdout per script (default 128); more fails the run
 context: [datetime]       # facts added to the prompt; datetime = current local date and time
 network: true             # network access for scripts (default false)
 env: [SCRAPER_API_KEY]    # env vars passed to scripts; their values are redacted from run.log, output.md and messages
@@ -181,7 +184,28 @@ output: telegram          # telegram (default): the skill's topic, replies becom
 
 Each setting replaces the default as a whole (`scripts: []` means no scripts).
 
-A run is: scripts, then exactly one LLM call, whose answer is delivered. There are no tools and no agent loop, so any model works, with full reasoning. Scripts are expected to be mature: a non-zero exit, a timeout or more than 64 KB of stdout fails the run before the LLM is called, and you get `❌ <skill> failed: script "python scraper.py" exited 1: <last stderr line>`. Improve the script, not the prompt, when the data is wrong. A script that needs past runs (e.g. to skip what it already reported) can read `felek/runs/`.
+A run is: scripts, then exactly one LLM call, whose answer is delivered. There are no tools and no agent loop, so any model works, with full reasoning. Scripts are expected to be mature: a non-zero exit, a timeout or more stdout than `max_output_kb` fails the run before the LLM is called, and you get `❌ <skill> failed: script "python scraper.py" exited 1: <last stderr line>`. Improve the script, not the prompt, when the data is wrong. A script that needs past runs (e.g. to skip what it already reported) can read `felek/runs/`.
+
+### Filter skills
+
+Most recurring tasks pick a few items out of many: concerts, news, entries. With `type: filter`, the last script prints one JSON item per line:
+
+```json
+{"title": "Iron Maiden", "url": "https://...", "text": "Friday, Paris", "venue": "..."}
+```
+
+`title` is required; `text` is what you get if the item is kept (a preview, say); other fields are for the model only. The model only decides keep or skip, with a reason, and felek writes the message: the kept items, then the skipped ones, one line each (collapsed in Telegram):
+
+```
+#1 **Iron Maiden**
+https://...
+Friday, Paris
+
+> skipped
+> #2 Celine Dion · pop
+```
+
+So you can correct both kinds of mistakes. Reply `-1` (should not be here) or `+2` (should be), optionally with a note: `+2, she covers AC/DC now`. Items you don't mention count as correct, and `felek ls` shows precision and recall over the runs in `felek/runs/`.
 
 ## The Name - felek
 

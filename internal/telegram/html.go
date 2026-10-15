@@ -7,8 +7,9 @@ import (
 )
 
 // ToHTML converts common Markdown to the HTML subset Telegram accepts: bold, italic,
-// strikethrough, inline code, code blocks, links, blockquotes. Headings become bold, list
-// markers become bullets, everything else is escaped text. Output is always well-formed.
+// strikethrough, inline code, code blocks, links, blockquotes (collapsed when longer than
+// expandAfter lines). Headings become bold, list markers become bullets, everything else is
+// escaped text. Output is always well-formed.
 func ToHTML(md string) string {
 	var (
 		out      []string
@@ -18,10 +19,13 @@ func ToHTML(md string) string {
 		fenceLng string
 	)
 	flushQuote := func() {
-		if len(quote) > 0 {
+		switch {
+		case len(quote) > expandAfter:
+			out = append(out, "<blockquote expandable>"+strings.Join(quote, "\n")+"</blockquote>")
+		case len(quote) > 0:
 			out = append(out, "<blockquote>"+strings.Join(quote, "\n")+"</blockquote>")
-			quote = nil
 		}
+		quote = nil
 	}
 	flushPre := func() {
 		body := escape(strings.Join(pre, "\n"))
@@ -72,6 +76,9 @@ func ToHTML(md string) string {
 	flushQuote()
 	return strings.Join(out, "\n")
 }
+
+// expandAfter is how many lines a quote shows before Telegram collapses it.
+const expandAfter = 3
 
 var (
 	quoteRe   = regexp.MustCompile(`^\s{0,3}>\s?(.*)$`)

@@ -24,6 +24,15 @@ const (
 	OutputConsole  = "console"  // stdout of `felek run` or `felek serve`; no Feedback
 )
 
+// Types: what a skill does with its scripts' output. Without one, SKILL.md controls the whole
+// Output.
+const (
+	TypeFilter = "filter" // the last script lists Items, the model keeps or skips each one
+)
+
+// DefaultMaxOutputKB is how much stdout a script may write, unless a skill sets max_output_kb.
+const DefaultMaxOutputKB = 128
+
 // Global is ~/.config/felek/config.yaml.
 type Global struct {
 	SkillsDir  string     `yaml:"-"` // <config dir>/skills: one symlink per added skill, managed by felek
@@ -65,8 +74,10 @@ func (t Telegram) Enabled() bool { return t != Telegram{} }
 // Skill is a skill's felek/config.yaml. Fields it sets override the global defaults; fields
 // it omits keep them.
 type Skill struct {
+	Type       string          `yaml:"type"` // "" | filter
 	Schedule   string          `yaml:"schedule"`
 	Scripts    []string        `yaml:"scripts"`
+	MaxOutput  int             `yaml:"max_output_kb"` // stdout per script, in KB; more fails the run
 	Context    []string        `yaml:"context"`
 	Network    bool            `yaml:"network"`
 	Env        []string        `yaml:"env"`
@@ -152,12 +163,18 @@ func (g *Global) LoadSkill(skillDir string) (Skill, error) {
 	if s.Output == "" {
 		s.Output = OutputTelegram
 	}
+	if s.MaxOutput == 0 {
+		s.MaxOutput = DefaultMaxOutputKB
+	}
 	err := s.validate()
 	if s.Output == OutputTelegram && !g.Telegram.Enabled() {
 		err = errors.Join(err, errors.New("output: telegram needs a telegram section in the global config (or set output: console)"))
 	}
 	if s.Webscraper.Enabled && !g.Webscraper.Enabled() {
 		err = errors.Join(err, errors.New("webscraper: true needs a webscraper section in the global config"))
+	}
+	if s.Type == TypeFilter && len(s.Scripts) == 0 {
+		err = errors.Join(err, errors.New("type: filter needs a script that lists the items"))
 	}
 	if s.Webscraper.Enabled && !s.Network {
 		err = errors.Join(err, errors.New("webscraper: true needs network: true"))
@@ -170,6 +187,9 @@ func (g *Global) LoadSkill(skillDir string) (Skill, error) {
 
 func (s Skill) validate() error {
 	var errs []error
+	if s.Type != "" && s.Type != TypeFilter {
+		errs = append(errs, fmt.Errorf("unknown type %q (known: %s)", s.Type, TypeFilter))
+	}
 	if s.Schedule != "" {
 		if _, err := ParseSchedule(s.Schedule); err != nil {
 			errs = append(errs, fmt.Errorf("schedule %q: %w", s.Schedule, err))
@@ -179,6 +199,9 @@ func (s Skill) validate() error {
 		if strings.TrimSpace(c) == "" {
 			errs = append(errs, errors.New("empty script"))
 		}
+	}
+	if s.MaxOutput < 0 {
+		errs = append(errs, fmt.Errorf("max_output_kb %d: must be positive", s.MaxOutput))
 	}
 	for _, c := range s.Context {
 		if !slices.Contains(Contexts, c) {

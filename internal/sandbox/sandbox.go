@@ -48,8 +48,12 @@ func Available() error {
 	return nil
 }
 
+// MaxStderr is how much stderr a command keeps; it only goes to run.log, so it is capped to
+// stop a runaway command, never to fail it.
+const MaxStderr = 1 << 20
+
 // Run executes command with `sh -c`, killing it and its children after timeout.
-// Output beyond maxOutput bytes per stream is dropped.
+// Stdout beyond maxOutput bytes and stderr beyond MaxStderr bytes are dropped.
 func Run(ctx context.Context, spec Spec, command string, timeout time.Duration, maxOutput int) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -61,7 +65,7 @@ func Run(ctx context.Context, spec Spec, command string, timeout time.Duration, 
 	cmd.Dir = spec.Dir
 	cmd.Env = append([]string{"PATH=" + Path, "HOME=/tmp", "LANG=C.UTF-8"}, spec.Env...)
 	cmd.Stdin = nil
-	stdout, stderr := &capped{max: maxOutput}, &capped{max: maxOutput}
+	stdout, stderr := &capped{max: maxOutput}, &capped{max: MaxStderr}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	// Own process group, so a timeout kills the whole tree, not just sh.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

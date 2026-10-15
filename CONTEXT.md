@@ -40,6 +40,22 @@ _Avoid_: channel, provider, integration
 A Skill's own space inside a Messenger (in Telegram, a forum topic). Exactly one Channel per Skill, never shared.
 _Avoid_: topic, chat
 
+**Skill type**:
+What felek does with a Skill's script output, set by `type:` in its config. Without one, `SKILL.md` controls the whole Output. `filter`: the last Script lists Items, the model keeps or skips each one.
+_Avoid_: mode, kind
+
+**Item**:
+One entry a filter Skill's last Script lists, as one JSON line; its handle is its position (`#1`, `#2`, ...).
+_Avoid_: entry, record, candidate
+
+**Verdict**:
+The model's decision on one Item: keep or skip, with a short reason.
+_Avoid_: decision, score, classification
+
+**Label**:
+The user's correction of one Verdict, a Feedback line starting with `+12` (should be kept) or `-4` (should be skipped), optionally followed by a note. An Item without a Label counts as correctly judged.
+_Avoid_: tag, vote, rating
+
 **Added skill**:
 A Skill registered with `felek add`: `serve` runs it on schedule and collects its Feedback. Skills themselves live anywhere; felek only keeps a symlink to each.
 _Avoid_: installed, enabled, skills directory, vault

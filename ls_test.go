@@ -212,3 +212,24 @@ func TestLsInvalidGlobalConfig(t *testing.T) {
 		t.Errorf("nothing listed on an invalid config, got %q", out.String())
 	}
 }
+
+func TestLsMatrix(t *testing.T) {
+	h := newHome(t, globalConfig)
+	at := time.Date(2026, 9, 27, 8, 0, 0, 0, time.Local)
+	funny := h.skill("funny", "type: filter\nscripts: [python scraper.py]\n")
+	r1 := h.run(funny, at, skill.Record{Status: skill.StatusOK})
+	r1.SetItems([]skill.Item{{N: 1, Keep: true}, {N: 2, Keep: true}, {N: 3, Keep: false}, {N: 4, Keep: false}})
+	r1.AppendFeedback(at, "-2 not funny\n+3, great use of words, witty!")
+	h.run(funny, at.Add(time.Hour), skill.Record{Status: skill.StatusFailed}) // no items.yaml
+	r3 := h.run(funny, at.Add(2*time.Hour), skill.Record{Status: skill.StatusOK})
+	r3.SetItems([]skill.Item{{N: 1, Keep: true}, {N: 2, Keep: false}})
+	plain := h.skill("plain", "")
+	h.run(plain, at, skill.Record{Status: skill.StatusOK})
+	h.add(funny)
+	h.add(plain)
+
+	lines := ls(t, h.config)
+	assertContains(t, lines[0], "MATRIX")
+	assertContains(t, line(t, lines, "funny"), "P 0.67 R 0.67 (TP 2 FP 1 FN 1 TN 2)")
+	assertLacks(t, line(t, lines, "plain"), "TP")
+}

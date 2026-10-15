@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Berk-Tosun/felek/internal/config"
+	"github.com/Berk-Tosun/felek/internal/filter"
 	"github.com/Berk-Tosun/felek/internal/skill"
 )
 
@@ -37,24 +38,29 @@ func cmdLs(configPath string, w io.Writer, now time.Time) error {
 	}
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "SKILL\tSCHEDULE\tNEXT\tLAST\tSTATUS\tNOTES")
+	fmt.Fprintln(tw, "SKILL\tSCHEDULE\tNEXT\tLAST\tSTATUS\tMATRIX\tNOTES")
 	for _, s := range skills {
 		r := row(g, s, now)
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, r.schedule, r.next, r.last, r.status, strings.Join(r.notes, "; "))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, r.schedule, r.next, r.last, r.status, r.matrix, strings.Join(r.notes, "; "))
 	}
 	for _, name := range slices.Sorted(maps.Keys(missing)) {
-		fmt.Fprintf(tw, "%s\t-\t-\t-\t-\tMISSING: no SKILL.md in %s\n", name, missing[name])
+		fmt.Fprintf(tw, "%s\t-\t-\t-\t-\t-\tMISSING: no SKILL.md in %s\n", name, missing[name])
 	}
 	return tw.Flush()
 }
 
 type lsRow struct {
-	schedule, next, last, status string
-	notes                        []string
+	schedule, next, last, status, matrix string
+	notes                                []string
 }
 
 func row(g *config.Global, s skill.Skill, now time.Time) lsRow {
-	r := lsRow{schedule: "-", next: "-", last: "-", status: "-"}
+	r := lsRow{schedule: "-", next: "-", last: "-", status: "-", matrix: "-"}
+	if m, ok, err := matrix(s); err != nil {
+		r.notes = append(r.notes, "matrix: "+oneLine(err))
+	} else if ok {
+		r.matrix = m.String()
+	}
 	cfg, err := g.LoadSkill(s.Dir)
 	if err != nil {
 		r.notes = append(r.notes, "CONFIG ERROR: "+oneLine(err))
@@ -96,6 +102,35 @@ func row(g *config.Global, s skill.Skill, now time.Time) lsRow {
 		r.notes = append(r.notes, "delivery failed")
 	}
 	return r
+}
+
+// matrix sums the confusion matrix of every run in runs/ that judged Items; ok is false when
+// none did.
+func matrix(s skill.Skill) (m filter.Matrix, ok bool, err error) {
+	runs, err := s.Runs()
+	if err != nil {
+		return m, false, err
+	}
+	for _, run := range runs {
+		items, found, err := run.Items()
+		if err != nil {
+			return m, false, err
+		}
+		if !found {
+			continue
+		}
+		feedback, err := run.Feedback()
+		if err != nil {
+			return m, false, err
+		}
+		verdicts := make([]filter.Verdict, len(items))
+		for i, it := range items {
+			verdicts[i] = filter.Verdict{N: it.N, Keep: it.Keep}
+		}
+		m.Add(verdicts, filter.Labels(feedback))
+		ok = true
+	}
+	return m, ok, nil
 }
 
 // running reports whether a run holds the skill's lock right now.

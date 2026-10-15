@@ -294,6 +294,40 @@ func (r Run) WriteOutput(text string) error {
 	return os.WriteFile(filepath.Join(r.Dir, "output.md"), []byte(text), 0o644)
 }
 
+// Item is one entry of items.yaml, written by a filter skill's run: an Item and the model's
+// Verdict on it.
+type Item struct {
+	N      int    `yaml:"n"`
+	Title  string `yaml:"title"`
+	URL    string `yaml:"url,omitempty"`
+	Keep   bool   `yaml:"keep"`
+	Reason string `yaml:"reason"`
+}
+
+// Items reads items.yaml; ok is false when the run has none (not a filter run, or it failed
+// before the model judged).
+func (r Run) Items() (items []Item, ok bool, err error) {
+	err = readYAML(filepath.Join(r.Dir, "items.yaml"), &items)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	return items, err == nil, err
+}
+
+// SetItems writes items.yaml.
+func (r Run) SetItems(items []Item) error {
+	return writeYAML(filepath.Join(r.Dir, "items.yaml"), items)
+}
+
+// Feedback reads feedback.md; "" when there is none.
+func (r Run) Feedback() (string, error) {
+	b, err := os.ReadFile(filepath.Join(r.Dir, "feedback.md"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	return string(b), err
+}
+
 // LogPath is run.log.
 func (r Run) LogPath() string { return filepath.Join(r.Dir, "run.log") }
 

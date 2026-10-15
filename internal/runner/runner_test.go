@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Berk-Tosun/felek/internal/config"
+	"github.com/Berk-Tosun/felek/internal/filter"
 	"github.com/Berk-Tosun/felek/internal/llm"
 	"github.com/Berk-Tosun/felek/internal/skill"
 )
@@ -133,7 +134,8 @@ func TestRunFailures(t *testing.T) {
 		"empty reply":     {config: "{}", wantErr: "empty message"},
 		"secret in error": {config: "env: [FELEK_TEST_KEY]", env: true, llmErr: errors.New("bad key sk-abc"), wantErr: "bad key [REDACTED:FELEK_TEST_KEY]"},
 		"script exits":    {config: `scripts: ["echo ok", "echo site down >&2; exit 3"]`, noCall: true, wantErr: `script "echo site down >&2; exit 3" exited 3: site down`},
-		"script too big":  {config: `scripts: ["head -c 70000 /dev/zero"]`, noCall: true, wantErr: "wrote more than 64 KB"},
+		"script too big":  {config: `scripts: ["head -c 140000 /dev/zero"]`, noCall: true, wantErr: "wrote more than 128 KB"},
+		"own max output":  {config: "max_output_kb: 1\nscripts: [\"head -c 2000 /dev/zero\"]", noCall: true, wantErr: "wrote more than 1 KB"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -220,6 +222,67 @@ func TestPrompt(t *testing.T) {
 	}
 	if got := Prompt("Do it.", nil, now, nil); got != "Do it.\n\n---\n"+FinalLine+"\n" {
 		t.Errorf("no context: %q", got)
+	}
+}
+
+func TestRunFilter(t *testing.T) {
+	r, l, m, s := setup(t, "type: filter\nscripts: [\"echo context line\", \"cat items.jsonl\"]\n")
+	os.WriteFile(filepath.Join(s.Dir, "items.jsonl"), []byte(`{"title": "Iron Maiden", "url": "https://x/1", "text": "Friday, Paris", "genre": "metal"}
+{"title": "Celine Dion", "url": "https://x/2"}
+`), 0o644)
+	l.reply = "```json\n[{\"n\": 1, \"keep\": true, \"reason\": \"rock\"}, {\"n\": 2, \"keep\": false, \"reason\": \"pop\"}]\n```"
+
+	run, rec, err := r.Run(context.Background(), s, TriggerManual)
+	if err != nil || rec.Status != skill.StatusOK {
+		t.Fatalf("got %+v, %v", rec, err)
+	}
+	want := "#1 **Iron Maiden**\nhttps://x/1\nFriday, Paris\n\n> skipped\n> #2 Celine Dion · pop"
+	if len(m.sent) != 1 || m.sent[0] != want {
+		t.Errorf("delivered = %q", m.sent)
+	}
+	for _, s := range []string{`<script-output command="echo context line">`, `<item n="1">{"title": "Iron Maiden", "url": "https://x/1", "text": "Friday, Paris", "genre": "metal"}</item>`, filter.Instruction} {
+		if !strings.Contains(l.system, s) {
+			t.Errorf("prompt lacks %q:\n%s", s, l.system)
+		}
+	}
+	if strings.Contains(l.system, "cat items.jsonl") || strings.Contains(l.system, FinalLine) {
+		t.Errorf("the items script is given as items, without the usual final line:\n%s", l.system)
+	}
+	items, ok, err := run.Items()
+	if !ok || err != nil || len(items) != 2 || items[0] != (skill.Item{N: 1, Title: "Iron Maiden", URL: "https://x/1", Keep: true, Reason: "rock"}) || items[1].Keep {
+		t.Errorf("items.yaml = %+v, %v, %v", items, ok, err)
+	}
+}
+
+func TestRunFilterFailures(t *testing.T) {
+	cases := map[string]struct {
+		items, reply, wantErr string
+	}{
+		"bad item":     {items: "not json", wantErr: `script "cat items.jsonl": line 1: not a JSON object`},
+		"no verdicts":  {items: `{"title": "a"}`, reply: "All good!", wantErr: "no JSON array"},
+		"item missing": {items: "{\"title\": \"a\"}\n{\"title\": \"b\"}", reply: `[{"n": 1, "keep": true}]`, wantErr: "did not judge item 2"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r, l, m, s := setup(t, "type: filter\nscripts: [cat items.jsonl]\n")
+			os.WriteFile(filepath.Join(s.Dir, "items.jsonl"), []byte(tc.items), 0o644)
+			l.reply = tc.reply
+			run, rec, err := r.Run(context.Background(), s, TriggerManual)
+			if err != nil || rec.Status != skill.StatusFailed || !strings.Contains(rec.Error, tc.wantErr) || len(m.sent) != 1 {
+				t.Errorf("got %+v, %v, sent %q; want error containing %q", rec, err, m.sent, tc.wantErr)
+			}
+			if _, ok, _ := run.Items(); ok {
+				t.Error("a failed run must not write items.yaml")
+			}
+		})
+	}
+}
+
+func TestRunFilterNoItems(t *testing.T) {
+	r, l, m, s := setup(t, "type: filter\nscripts: [true]\n")
+	_, rec, err := r.Run(context.Background(), s, TriggerManual)
+	if err != nil || rec.Status != skill.StatusOK || l.calls != 0 || len(m.sent) != 1 || m.sent[0] != filter.NothingKept {
+		t.Errorf("got %+v, %v, %d calls, sent %q", rec, err, l.calls, m.sent)
 	}
 }
 

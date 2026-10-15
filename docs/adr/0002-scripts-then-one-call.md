@@ -8,7 +8,7 @@ A Run no longer gives the model tools. felek runs the Skill's declared scripts i
 
 ## Consequences
 
-- No Budget: one call per Run, prompt bounded by 64 KB per script.
+- No Budget: one call per Run, prompt bounded by `max_output_kb` per script (default 128 KB).
 - A failing script (non-zero exit, timeout, too much output) fails the Run before the LLM is called.
 - A Skill that needs past Runs reads `felek/runs/` from its own script.
 - Open-ended tasks that need exploration are out of scope; they belong in an agent harness.

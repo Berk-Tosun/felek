@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Berk-Tosun/felek/internal/config"
+	"github.com/Berk-Tosun/felek/internal/filter"
 	"github.com/Berk-Tosun/felek/internal/llm"
 	"github.com/Berk-Tosun/felek/internal/sandbox"
 	"github.com/Berk-Tosun/felek/internal/skill"
@@ -35,11 +36,8 @@ const FinalLine = "Your final message is delivered to the user as-is."
 // UserMessage is the only user turn of a Run.
 const UserMessage = "Run."
 
-// Script limits.
-const (
-	ScriptTimeout   = 2 * time.Minute
-	MaxScriptOutput = 64 << 10
-)
+// ScriptTimeout is how long each script may run.
+const ScriptTimeout = 2 * time.Minute
 
 const deliveryTimeout = 2 * time.Minute
 
@@ -140,7 +138,7 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 
 	text, usage, runErr := "", llm.Usage{}, envErr
 	if envErr == nil {
-		text, usage, runErr = r.execute(ctx, s, cfg, env, started, redact, runLog, log)
+		text, usage, runErr = r.execute(ctx, s, run, cfg, env, started, redact, runLog, log)
 	}
 	rec.Usage = skill.Usage(usage)
 
@@ -182,7 +180,7 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 	return run, rec, run.SetRecord(rec)
 }
 
-func (r *Runner) execute(ctx context.Context, s skill.Skill, cfg config.Skill, env []string, now time.Time, redact func(string) string, runLog io.Writer, log *slog.Logger) (string, llm.Usage, error) {
+func (r *Runner) execute(ctx context.Context, s skill.Skill, run skill.Run, cfg config.Skill, env []string, now time.Time, redact func(string) string, runLog io.Writer, log *slog.Logger) (string, llm.Usage, error) {
 	instructions, err := s.Instructions()
 	if err != nil {
 		return "", llm.Usage{}, err
@@ -191,8 +189,60 @@ func (r *Runner) execute(ctx context.Context, s skill.Skill, cfg config.Skill, e
 	if err != nil {
 		return "", llm.Usage{}, err
 	}
+	if cfg.Type == config.TypeFilter {
+		return r.filter(ctx, run, instructions, cfg, now, scripts, redact, runLog, log)
+	}
 
-	system := Prompt(instructions, cfg.Context, now, scripts)
+	reply, usage, err := r.chat(ctx, Prompt(instructions, cfg.Context, now, scripts), runLog, log)
+	if err != nil {
+		return "", usage, err
+	}
+	out := strings.TrimSpace(reply)
+	if out == "" {
+		return "", usage, errors.New("the model returned an empty message")
+	}
+	return out, usage, nil
+}
+
+// filter runs a filter skill: the last script's stdout lists the Items, the model judges each
+// one, the Verdicts go to items.yaml and felek renders the Output.
+func (r *Runner) filter(ctx context.Context, run skill.Run, instructions string, cfg config.Skill, now time.Time, scripts []Script, redact func(string) string, runLog io.Writer, log *slog.Logger) (string, llm.Usage, error) {
+	last := scripts[len(scripts)-1] // config validation guarantees a script
+	items, err := filter.Parse(last.Stdout)
+	if err != nil {
+		return "", llm.Usage{}, fmt.Errorf("script %q: %w", last.Command, err)
+	}
+	log.Info("items listed", "count", len(items))
+	var verdicts []filter.Verdict
+	usage := llm.Usage{}
+	if len(items) > 0 {
+		var reply string
+		reply, usage, err = r.chat(ctx, FilterPrompt(instructions, cfg.Context, now, scripts[:len(scripts)-1], items), runLog, log)
+		if err != nil {
+			return "", usage, err
+		}
+		if verdicts, err = filter.ParseVerdicts(reply, len(items)); err != nil {
+			return "", usage, err
+		}
+	}
+	records := make([]skill.Item, len(items))
+	kept := 0
+	for i, it := range items {
+		v := verdicts[i]
+		records[i] = skill.Item{N: v.N, Title: it.Title, URL: it.URL, Keep: v.Keep, Reason: redact(v.Reason)}
+		if v.Keep {
+			kept++
+		}
+	}
+	if err := run.SetItems(records); err != nil {
+		return "", usage, err
+	}
+	log.Info("items judged", "kept", kept, "skipped", len(items)-kept)
+	return filter.Render(items, verdicts), usage, nil
+}
+
+// chat makes the Run's one LLM call, logging the prompt and the reply to run.log.
+func (r *Runner) chat(ctx context.Context, system string, runLog io.Writer, log *slog.Logger) (string, llm.Usage, error) {
 	section(runLog, "system", system)
 	section(runLog, "user", UserMessage)
 	log.Info("calling llm", "model", r.Global.LLM.Model, "prompt_bytes", len(system))
@@ -203,11 +253,7 @@ func (r *Runner) execute(ctx context.Context, s skill.Skill, cfg config.Skill, e
 	}
 	log.Info("llm replied", "tokens", usage.TotalTokens, "took", time.Since(start).Round(time.Millisecond))
 	section(runLog, fmt.Sprintf("assistant · %d tokens", usage.TotalTokens), reply)
-	out := strings.TrimSpace(reply)
-	if out == "" {
-		return "", usage, errors.New("the model returned an empty message")
-	}
-	return out, usage, nil
+	return reply, usage, nil
 }
 
 // runScripts runs the skill's scripts in order and returns their stdout, redacted. Any script
@@ -226,7 +272,7 @@ func (r *Runner) runScripts(ctx context.Context, s skill.Skill, cfg config.Skill
 	for i, c := range cfg.Scripts {
 		log.Info("running script", "n", fmt.Sprintf("%d/%d", i+1, len(cfg.Scripts)), "command", c)
 		start := time.Now()
-		res, err := sandbox.Run(ctx, spec, c, ScriptTimeout, MaxScriptOutput)
+		res, err := sandbox.Run(ctx, spec, c, ScriptTimeout, cfg.MaxOutput<<10)
 		if err != nil {
 			return nil, fmt.Errorf("script %q: %w", c, err)
 		}
@@ -242,7 +288,7 @@ func (r *Runner) runScripts(ctx context.Context, s skill.Skill, cfg config.Skill
 		case res.ExitCode != 0:
 			return nil, fmt.Errorf("script %q exited %d%s", c, res.ExitCode, lastLine(stderr))
 		case res.Truncated:
-			return nil, fmt.Errorf("script %q wrote more than %d KB", c, MaxScriptOutput>>10)
+			return nil, fmt.Errorf("script %q wrote more than %d KB (max_output_kb)", c, cfg.MaxOutput)
 		}
 		scripts = append(scripts, Script{Command: c, Stdout: stdout})
 	}
@@ -296,6 +342,16 @@ func lastLine(stderr string) string {
 // Prompt is the system prompt: SKILL.md, the declared Context, the scripts' output and the
 // fixed final line.
 func Prompt(instructions string, contexts []string, now time.Time, scripts []Script) string {
+	return prompt(instructions, contexts, now, scripts, FinalLine+"\n")
+}
+
+// FilterPrompt is a filter skill's system prompt: SKILL.md, the declared Context, the output
+// of every script but the last, the Items it listed and the instruction to judge each one.
+func FilterPrompt(instructions string, contexts []string, now time.Time, scripts []Script, items []filter.Item) string {
+	return prompt(instructions, contexts, now, scripts, filter.Prompt(items)+filter.Instruction+"\n")
+}
+
+func prompt(instructions string, contexts []string, now time.Time, scripts []Script, tail string) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(instructions))
 	b.WriteString("\n\n---\n")
@@ -312,7 +368,7 @@ func Prompt(instructions string, contexts []string, now time.Time, scripts []Scr
 		}
 		fmt.Fprintf(&b, "<script-output command=%q>\n%s\n</script-output>\n", sc.Command, out)
 	}
-	b.WriteString(FinalLine + "\n")
+	b.WriteString(tail)
 	return b.String()
 }
 
