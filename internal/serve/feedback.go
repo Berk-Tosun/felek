@@ -37,7 +37,7 @@ func (s *Server) poll(ctx context.Context) {
 }
 
 func (s *Server) pollOnce(ctx context.Context, offset *int64) error {
-	g, _, bot, err := load(s.configPath, s.console)
+	g, _, bot, err := load(s.configPath, s.console, s.log)
 	if err != nil {
 		return err
 	}

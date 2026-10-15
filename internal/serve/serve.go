@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -34,7 +33,7 @@ type Server struct {
 
 // New checks the config once, so `felek serve` fails fast on an invalid global config.
 func New(configPath string, log *slog.Logger, console io.Writer) (*Server, error) {
-	g, _, _, err := load(configPath, console)
+	g, _, _, err := load(configPath, console, log)
 	if err != nil {
 		return nil, err
 	}
@@ -44,12 +43,12 @@ func New(configPath string, log *slog.Logger, console io.Writer) (*Server, error
 	return &Server{configPath: configPath, log: log, console: console, errs: map[string]string{}}, nil
 }
 
-func load(configPath string, console io.Writer) (*config.Global, *runner.Runner, *telegram.Bot, error) {
+func load(configPath string, console io.Writer, log *slog.Logger) (*config.Global, *runner.Runner, *telegram.Bot, error) {
 	g, err := config.Load(configPath)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	r, bot, err := runner.New(g, console)
+	r, bot, err := runner.New(g, console, log)
 	return g, r, bot, err
 }
 
@@ -80,7 +79,7 @@ func (s *Server) schedule(ctx context.Context) {
 
 // tick starts every valid skill whose schedule is due in (last, now].
 func (s *Server) tick(ctx context.Context, last, now time.Time) {
-	g, r, _, err := load(s.configPath, s.console)
+	g, r, _, err := load(s.configPath, s.console, s.log)
 	if s.report("config", err) {
 		return
 	}
@@ -132,22 +131,13 @@ func Due(sched cron.Schedule, last, now time.Time) bool {
 
 func (s *Server) start(ctx context.Context, r *runner.Runner, sk skill.Skill) {
 	s.runs.Go(func() {
-		s.log.Info("run started", "skill", sk.Name)
-		run, rec, err := r.Run(ctx, sk, runner.TriggerSchedule)
+		// The runner logs the run's progress itself.
+		_, _, err := r.Run(ctx, sk, runner.TriggerSchedule)
 		switch {
 		case errors.Is(err, skill.ErrBusy):
 			s.log.Warn("tick skipped: previous run still in progress", "skill", sk.Name)
 		case err != nil:
 			s.log.Error("run not started", "skill", sk.Name, "err", err)
-		default:
-			attrs := []any{"skill", sk.Name, "run", filepath.Base(run.Dir), "status", rec.Status, "tokens", rec.Usage.TotalTokens}
-			if rec.Error != "" {
-				attrs = append(attrs, "err", rec.Error)
-			}
-			if rec.DeliveryError != "" {
-				attrs = append(attrs, "delivery_error", rec.DeliveryError)
-			}
-			s.log.Info("run finished", attrs...)
 		}
 	})
 }
