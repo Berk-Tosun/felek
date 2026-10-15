@@ -286,6 +286,51 @@ func TestRunFilterNoItems(t *testing.T) {
 	}
 }
 
+func TestRunQuiet(t *testing.T) {
+	r, l, m, s := setup(t, "quiet: true\n")
+	l.reply = "  \n"
+	run, rec, err := r.Run(context.Background(), s, TriggerManual)
+	if err != nil || rec.Status != skill.StatusOK || !rec.Silent || len(m.sent) != 0 || rec.Messages != nil {
+		t.Errorf("empty reply: got %+v, %v, sent %q", rec, err, m.sent)
+	}
+	if !strings.Contains(l.system, FinalLine+"\n"+QuietLine+"\n") {
+		t.Errorf("prompt lacks the quiet line:\n%s", l.system)
+	}
+	if onDisk, _ := run.Record(); !onDisk.Silent {
+		t.Error("run.yaml must record silent")
+	}
+
+	l.reply = "Iron Maiden on Friday."
+	_, rec, _ = r.Run(context.Background(), s, TriggerManual)
+	if rec.Silent || len(m.sent) != 1 {
+		t.Errorf("a reply is sent: %+v, sent %q", rec, m.sent)
+	}
+
+	l.err = errors.New("llm: 500")
+	_, rec, _ = r.Run(context.Background(), s, TriggerManual)
+	if rec.Silent || len(m.sent) != 2 || !strings.HasPrefix(m.sent[1], "❌") {
+		t.Errorf("a failure is always sent: %+v, sent %q", rec, m.sent)
+	}
+}
+
+func TestRunFilterQuiet(t *testing.T) {
+	r, l, m, s := setup(t, "type: filter\nquiet: true\nscripts: [cat items.jsonl]\n")
+	os.WriteFile(filepath.Join(s.Dir, "items.jsonl"), []byte(`{"title": "Celine Dion"}`), 0o644)
+	l.reply = `[{"n": 1, "keep": false, "reason": "pop"}]`
+	run, rec, err := r.Run(context.Background(), s, TriggerManual)
+	if err != nil || !rec.Silent || len(m.sent) != 0 {
+		t.Errorf("nothing kept: got %+v, %v, sent %q", rec, err, m.sent)
+	}
+	if got := read(t, filepath.Join(run.Dir, "output.md")); !strings.Contains(got, "#1 Celine Dion · pop") {
+		t.Errorf("output.md must keep the skipped list for labels: %q", got)
+	}
+
+	l.reply = `[{"n": 1, "keep": true, "reason": "covers AC/DC"}]`
+	if _, rec, _ = r.Run(context.Background(), s, TriggerManual); rec.Silent || len(m.sent) != 1 {
+		t.Errorf("kept: got %+v, sent %q", rec, m.sent)
+	}
+}
+
 func TestConsoleOutput(t *testing.T) {
 	r, llmFake, msg, s := setup(t, "output: console\n")
 	llmFake.reply = "Two concerts."

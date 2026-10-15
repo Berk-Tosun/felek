@@ -33,6 +33,9 @@ const (
 // FinalLine is appended to every prompt.
 const FinalLine = "Your final message is delivered to the user as-is."
 
+// QuietLine follows FinalLine for a quiet skill without a type.
+const QuietLine = "If there is nothing worth telling the user, reply with an empty message: then nothing is sent."
+
 // UserMessage is the only user turn of a Run.
 const UserMessage = "Run."
 
@@ -136,9 +139,9 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 	defer logFile.Close()
 	runLog := &redactWriter{w: logFile, redact: redact}
 
-	text, usage, runErr := "", llm.Usage{}, envErr
+	text, silent, usage, runErr := "", false, llm.Usage{}, envErr
 	if envErr == nil {
-		text, usage, runErr = r.execute(ctx, s, run, cfg, env, started, redact, runLog, log)
+		text, silent, usage, runErr = r.execute(ctx, s, run, cfg, env, started, redact, runLog, log)
 	}
 	rec.Usage = skill.Usage(usage)
 
@@ -150,7 +153,7 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 		reason = redact(reason)
 		fmt.Fprintf(runLog, "\n=== failed ===\n%s\n", reason)
 		rec.Status, rec.Error = skill.StatusFailed, reason
-		text = fmt.Sprintf("❌ %s failed: %s", s.Name, reason)
+		text, silent = fmt.Sprintf("❌ %s failed: %s", s.Name, reason), false
 	} else {
 		rec.Status = skill.StatusOK
 	}
@@ -159,17 +162,25 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 		fmt.Fprintf(runLog, "\nwriting output.md: %v\n", err)
 	}
 
-	log.Info("delivering", "output", cfg.Output)
-	// Deliver even when ctx is cancelled, so a stopped run still reports it failed.
-	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deliveryTimeout)
-	defer cancel()
-	ids, derr := r.Messengers[cfg.Output].Deliver(dctx, s, text)
-	rec.Messages = ids
-	if derr != nil {
-		rec.DeliveryError = redact(derr.Error())
+	if silent {
+		rec.Silent = true
+		log.Info("nothing to report; quiet, so nothing sent")
+	} else {
+		log.Info("delivering", "output", cfg.Output)
+		// Deliver even when ctx is cancelled, so a stopped run still reports it failed.
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deliveryTimeout)
+		defer cancel()
+		ids, derr := r.Messengers[cfg.Output].Deliver(dctx, s, text)
+		rec.Messages = ids
+		if derr != nil {
+			rec.DeliveryError = redact(derr.Error())
+		}
 	}
 	rec.Finished = now().Truncate(time.Second)
 	attrs := []any{"status", rec.Status, "tokens", rec.Usage.TotalTokens, "took", now().Sub(started).Round(time.Millisecond)}
+	if rec.Silent {
+		attrs = append(attrs, "silent", true)
+	}
 	if rec.Error != "" {
 		attrs = append(attrs, "err", rec.Error)
 	}
@@ -180,53 +191,58 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 	return run, rec, run.SetRecord(rec)
 }
 
-func (r *Runner) execute(ctx context.Context, s skill.Skill, run skill.Run, cfg config.Skill, env []string, now time.Time, redact func(string) string, runLog io.Writer, log *slog.Logger) (string, llm.Usage, error) {
+// execute runs the scripts and the LLM call and returns the Output. silent means a quiet
+// skill had nothing to report: the Output is still recorded, but not sent.
+func (r *Runner) execute(ctx context.Context, s skill.Skill, run skill.Run, cfg config.Skill, env []string, now time.Time, redact func(string) string, runLog io.Writer, log *slog.Logger) (text string, silent bool, usage llm.Usage, err error) {
 	instructions, err := s.Instructions()
 	if err != nil {
-		return "", llm.Usage{}, err
+		return "", false, usage, err
 	}
 	scripts, err := r.runScripts(ctx, s, cfg, env, redact, runLog, log)
 	if err != nil {
-		return "", llm.Usage{}, err
+		return "", false, usage, err
 	}
 	if cfg.Type == config.TypeFilter {
-		return r.filter(ctx, run, instructions, cfg, now, scripts, redact, runLog, log)
+		text, kept, usage, err := r.filter(ctx, run, instructions, cfg, now, scripts, redact, runLog, log)
+		return text, cfg.Quiet && kept == 0, usage, err
 	}
 
-	reply, usage, err := r.chat(ctx, Prompt(instructions, cfg.Context, now, scripts), runLog, log)
+	system := Prompt(instructions, cfg.Context, now, scripts)
+	if cfg.Quiet {
+		system += QuietLine + "\n"
+	}
+	reply, usage, err := r.chat(ctx, system, runLog, log)
 	if err != nil {
-		return "", usage, err
+		return "", false, usage, err
 	}
 	out := strings.TrimSpace(reply)
-	if out == "" {
-		return "", usage, errors.New("the model returned an empty message")
+	if out == "" && !cfg.Quiet {
+		return "", false, usage, errors.New("the model returned an empty message")
 	}
-	return out, usage, nil
+	return out, out == "", usage, nil
 }
 
 // filter runs a filter skill: the last script's stdout lists the Items, the model judges each
-// one, the Verdicts go to items.yaml and felek renders the Output.
-func (r *Runner) filter(ctx context.Context, run skill.Run, instructions string, cfg config.Skill, now time.Time, scripts []Script, redact func(string) string, runLog io.Writer, log *slog.Logger) (string, llm.Usage, error) {
+// one, the Verdicts go to items.yaml and felek renders the Output. kept counts kept Items.
+func (r *Runner) filter(ctx context.Context, run skill.Run, instructions string, cfg config.Skill, now time.Time, scripts []Script, redact func(string) string, runLog io.Writer, log *slog.Logger) (text string, kept int, usage llm.Usage, err error) {
 	last := scripts[len(scripts)-1] // config validation guarantees a script
 	items, err := filter.Parse(last.Stdout)
 	if err != nil {
-		return "", llm.Usage{}, fmt.Errorf("script %q: %w", last.Command, err)
+		return "", 0, usage, fmt.Errorf("script %q: %w", last.Command, err)
 	}
 	log.Info("items listed", "count", len(items))
 	var verdicts []filter.Verdict
-	usage := llm.Usage{}
 	if len(items) > 0 {
 		var reply string
 		reply, usage, err = r.chat(ctx, FilterPrompt(instructions, cfg.Context, now, scripts[:len(scripts)-1], items), runLog, log)
 		if err != nil {
-			return "", usage, err
+			return "", 0, usage, err
 		}
 		if verdicts, err = filter.ParseVerdicts(reply, len(items)); err != nil {
-			return "", usage, err
+			return "", 0, usage, err
 		}
 	}
 	records := make([]skill.Item, len(items))
-	kept := 0
 	for i, it := range items {
 		v := verdicts[i]
 		records[i] = skill.Item{N: v.N, Title: it.Title, URL: it.URL, Keep: v.Keep, Reason: redact(v.Reason)}
@@ -235,10 +251,10 @@ func (r *Runner) filter(ctx context.Context, run skill.Run, instructions string,
 		}
 	}
 	if err := run.SetItems(records); err != nil {
-		return "", usage, err
+		return "", 0, usage, err
 	}
 	log.Info("items judged", "kept", kept, "skipped", len(items)-kept)
-	return filter.Render(items, verdicts), usage, nil
+	return filter.Render(items, verdicts), kept, usage, nil
 }
 
 // chat makes the Run's one LLM call, logging the prompt and the reply to run.log.
