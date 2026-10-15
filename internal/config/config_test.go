@@ -43,6 +43,25 @@ func TestLoadGlobal(t *testing.T) {
 	}
 }
 
+func TestContextDefaultsToDatetime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	write(t, path, "llm: {base_url: http://x/v1, model: m, api_key_env: KEY}\n")
+	g, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(g.Defaults.Context, []string{"datetime"}) {
+		t.Errorf("default context = %q, want [datetime]", g.Defaults.Context)
+	}
+	write(t, path, "llm: {base_url: http://x/v1, model: m, api_key_env: KEY}\ndefaults: {context: []}\n")
+	if g, err = Load(path); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Defaults.Context) != 0 {
+		t.Errorf("context: [] must opt out, got %q", g.Defaults.Context)
+	}
+}
+
 func TestLoadGlobalErrors(t *testing.T) {
 	cases := map[string]string{
 		"missing fields":           `sandbox: true`,

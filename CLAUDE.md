@@ -42,7 +42,7 @@ Not in alpha:
 Scripts first, then exactly one LLM call; no tools, no agent loop (ADR 0002). One adapter: OpenAI-compatible Chat Completions (`base_url`, `model`, `api_key_env`) (ADR 0001).
 
 - Scripts: the skill's `scripts:` run in order, `sh -c` in the skill dir, sandboxed, 2 min timeout each. Non-zero exit, timeout or stdout over `max_output_kb` (default 128) fails the run before the LLM call. stderr goes to `run.log` only, capped at 1 MB (truncated, never fails the run).
-- Prompt: `SKILL.md` + declared context (e.g. `datetime`) + each script's stdout in `<script-output command="...">` + fixed line "your final message is delivered to the user as-is". User message: `Run.`. The full prompt is logged in `run.log`.
+- Prompt: `SKILL.md` + context (default `[datetime]`, `context: []` for none) + each script's stdout in `<script-output command="...">` + fixed line "your final message is delivered to the user as-is". User message: `Run.`. The full prompt is logged in `run.log`.
 - A script may read its own `felek/runs/` (memory, earlier feedback).
 - `type: filter` (ADR 0004): the last script prints one JSON Item per line (`title`, optional `url`, optional `text` delivered if kept; other fields for the model only); earlier scripts' stdout is context as usual. The prompt lists the Items as `<item n="1">` and asks for a JSON array of `{n, keep, reason}` instead of the final line. A reply that isn't exactly one Verdict per Item fails the run; no Items means no LLM call. felek renders the Output: kept Items as `#n **title**`, url, text; then `> skipped` and `> #n title · reason` lines (collapsed in Telegram). Without a type, the model's reply is the Output.
 - Webscraper: a fetch service (e.g. Jina Reader) configured once in the global `webscraper:` (`url` with `{url}`, `api_key_env`, `headers`; `{api_key}` is filled in). A skill with `webscraper: true`, or `webscraper: {headers: {...}}` to add or override (`""` drops) headers for that skill, e.g. the return format its script parses (needs `network: true`), gets `FELEK_WEBSCRAPER_URL` (template, `{url}` left for the script) and `FELEK_WEBSCRAPER_HEADERS` (one `Name: value` per line). The key is redacted like `env:`; unset key fails the run before scripts.
@@ -95,7 +95,6 @@ to be refined but should look similar:
 schedule: "0 8 * * *"
 scripts: [python scraper.py]
 type: filter
-context: [datetime]
 network: true
 output: console
 ```

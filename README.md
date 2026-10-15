@@ -18,7 +18,6 @@ Refining skills is simple in a development environment, you can correct it right
   - Single Go executable, <30 MB
   - Light on hardware: <100 MB RAM
   - No database, no hidden state, only human-readable text files
-  - Easy and fast to set up
 - Sandboxed execution
 - You are in complete control, no hidden operations
 - Opinated with sensible defaults
@@ -45,7 +44,6 @@ track-concerts/
    ```yaml
    schedule: "0 8 * * *"
    scripts: [python scraper.py]
-   context: [datetime]
    network: true
    ```
 5. Run `felek serve`
@@ -160,22 +158,20 @@ webscraper:                        # optional fetch service for scripts of skill
 sandbox: true                      # default; `false` runs scripts unsandboxed, recorded in run.yaml and flagged by `felek ls`
 
 defaults:                          # any per-skill setting below; a skill's own config wins
-  context: [datetime]
+  network: true
 ```
 
 Telegram setup: create a group, enable Topics, add the bot (from @BotFather) and make it an admin with "Manage Topics". felek creates one topic per skill on first delivery. To find `chat_id`, send a message in the group and open `https://api.telegram.org/bot<token>/getUpdates`.
 
 ### Per skill: `<skill>/felek/config.yaml`
 
-Optional. Without it the skill uses the defaults and runs only via `felek run`.
-
 ```yaml
-schedule: "0 8 * * 5"     # cron, local time: 5 fields, or @daily / @hourly / ...; omit for manual-only
+schedule: "0 8 * * 5"     # required for felek add/serve. cron, local time: 5 fields, or @daily / @hourly / ...; omit for manual-only
 scripts:                  # run in order before the LLM call: `sh -c` in the skill dir, sandboxed, 2 min timeout
   - python scraper.py     # stdout goes into the prompt; stderr only into run.log (up to 1 MB)
 type: filter              # see "Filter skills" below; without a type, the model's reply is the output
 max_output_kb: 128        # stdout per script (default 128); more fails the run
-context: [datetime]       # facts added to the prompt; datetime = current local date and time
+context: [datetime]       # facts added to the prompt (default [datetime]; [] for none); datetime = current local date and time
 network: true             # network access for scripts (default false)
 env: [SCRAPER_API_KEY]    # env vars passed to scripts; their values are redacted from run.log, output.md and messages
 webscraper: true          # scripts get FELEK_WEBSCRAPER_URL and FELEK_WEBSCRAPER_HEADERS ("Name: value" lines); needs network: true
