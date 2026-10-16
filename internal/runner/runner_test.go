@@ -70,7 +70,7 @@ func read(t *testing.T, path string) string {
 }
 
 func TestRunOK(t *testing.T) {
-	r, l, m, s := setup(t, "scripts: [\"echo key=$FELEK_TEST_KEY\", \"echo noise >&2\", \"true\"]\ncontext: [datetime]\nenv: [FELEK_TEST_KEY]\n")
+	r, l, m, s := setup(t, "scripts:\n  run: [\"echo key=$FELEK_TEST_KEY\", \"echo noise >&2\", \"true\"]\n  env: [FELEK_TEST_KEY]\ncontext: [datetime]\n")
 	t.Setenv("FELEK_TEST_KEY", "sk-supersecret")
 	l.reply = "Iron Maiden on Friday. Your key is sk-supersecret"
 
@@ -130,12 +130,13 @@ func TestRunFailures(t *testing.T) {
 		wantErr string
 	}{
 		"llm error":       {config: "{}", llmErr: errors.New("llm: 401 Unauthorized"), wantErr: "401 Unauthorized"},
-		"missing env":     {config: "env: [FELEK_UNSET_VAR_X]", noCall: true, wantErr: "env not set: FELEK_UNSET_VAR_X"},
+		"missing env":     {config: "scripts: {env: [FELEK_UNSET_VAR_X]}", noCall: true, wantErr: "env not set: FELEK_UNSET_VAR_X"},
 		"empty reply":     {config: "{}", wantErr: "empty message"},
-		"secret in error": {config: "env: [FELEK_TEST_KEY]", env: true, llmErr: errors.New("bad key sk-abc"), wantErr: "bad key [REDACTED:FELEK_TEST_KEY]"},
-		"script exits":    {config: `scripts: ["echo ok", "echo site down >&2; exit 3"]`, noCall: true, wantErr: `script "echo site down >&2; exit 3" exited 3: site down`},
-		"script too big":  {config: `scripts: ["head -c 140000 /dev/zero"]`, noCall: true, wantErr: "wrote more than 128 KB"},
-		"own max output":  {config: "max_output_kb: 1\nscripts: [\"head -c 2000 /dev/zero\"]", noCall: true, wantErr: "wrote more than 1 KB"},
+		"secret in error": {config: "scripts: {env: [FELEK_TEST_KEY]}", env: true, llmErr: errors.New("bad key sk-abc"), wantErr: "bad key [REDACTED:FELEK_TEST_KEY]"},
+		"script exits":    {config: `scripts: {run: ["echo ok", "echo site down >&2; exit 3"]}`, noCall: true, wantErr: `script "echo site down >&2; exit 3" exited 3: site down`},
+		"script too big":  {config: `scripts: {run: ["head -c 140000 /dev/zero"]}`, noCall: true, wantErr: "wrote more than 128 KB"},
+		"own max output":  {config: `scripts: {max_output_kb: 1, run: ["head -c 2000 /dev/zero"]}`, noCall: true, wantErr: "wrote more than 1 KB"},
+		"own timeout":     {config: `scripts: {timeout_seconds: 1, run: ["sleep 5"]}`, noCall: true, wantErr: "timed out after 1s"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -226,7 +227,7 @@ func TestPrompt(t *testing.T) {
 }
 
 func TestRunFilter(t *testing.T) {
-	r, l, m, s := setup(t, "type: filter\nscripts: [\"echo context line\", \"cat items.jsonl\"]\n")
+	r, l, m, s := setup(t, "type: filter\nscripts: {run: [\"echo context line\", \"cat items.jsonl\"]}\n")
 	os.WriteFile(filepath.Join(s.Dir, "items.jsonl"), []byte(`{"title": "Iron Maiden", "url": "https://x/1", "text": "Friday, Paris", "genre": "metal"}
 {"title": "Celine Dion", "url": "https://x/2"}
 `), 0o644)
@@ -264,7 +265,7 @@ func TestRunFilterFailures(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			r, l, m, s := setup(t, "type: filter\nscripts: [cat items.jsonl]\n")
+			r, l, m, s := setup(t, "type: filter\nscripts: {run: [cat items.jsonl]}\n")
 			os.WriteFile(filepath.Join(s.Dir, "items.jsonl"), []byte(tc.items), 0o644)
 			l.reply = tc.reply
 			run, rec, err := r.Run(context.Background(), s, TriggerManual)
@@ -279,7 +280,7 @@ func TestRunFilterFailures(t *testing.T) {
 }
 
 func TestRunFilterNoItems(t *testing.T) {
-	r, l, m, s := setup(t, "type: filter\nscripts: [true]\n")
+	r, l, m, s := setup(t, "type: filter\nscripts: {run: [true]}\n")
 	_, rec, err := r.Run(context.Background(), s, TriggerManual)
 	if err != nil || rec.Status != skill.StatusOK || l.calls != 0 || len(m.sent) != 1 || m.sent[0] != filter.NothingKept {
 		t.Errorf("got %+v, %v, %d calls, sent %q", rec, err, l.calls, m.sent)
@@ -314,7 +315,7 @@ func TestRunQuiet(t *testing.T) {
 }
 
 func TestRunFilterQuiet(t *testing.T) {
-	r, l, m, s := setup(t, "type: filter\nquiet: true\nscripts: [cat items.jsonl]\n")
+	r, l, m, s := setup(t, "type: filter\nquiet: true\nscripts: {run: [cat items.jsonl]}\n")
 	os.WriteFile(filepath.Join(s.Dir, "items.jsonl"), []byte(`{"title": "Celine Dion"}`), 0o644)
 	l.reply = `[{"n": 1, "keep": false, "reason": "pop"}]`
 	run, rec, err := r.Run(context.Background(), s, TriggerManual)
@@ -342,30 +343,5 @@ func TestConsoleOutput(t *testing.T) {
 	}
 	if out.String() != "Two concerts.\n" || len(msg.sent) != 0 || rec.Status != skill.StatusOK || rec.Messages != nil {
 		t.Errorf("console got %q, telegram got %v, record %+v", out.String(), msg.sent, rec)
-	}
-}
-
-func TestWebscraper(t *testing.T) {
-	r, llmFake, _, s := setup(t, "webscraper: {headers: {X-Format: html, X-Drop: ''}}\nnetwork: true\nscripts: ['printf \"%s|%s\" \"$FELEK_WEBSCRAPER_URL\" \"$FELEK_WEBSCRAPER_HEADERS\"']\n")
-	r.Global.Webscraper = config.Webscraper{
-		URL:       "https://r.example/{url}?key={api_key}",
-		APIKeyEnv: "FELEK_TEST_SCRAPER_KEY",
-		Headers:   map[string]string{"X-Format": "markdown", "X-Drop": "x", "Authorization": "Bearer {api_key}"},
-	}
-	llmFake.reply = "ok"
-
-	_, rec, err := r.Run(context.Background(), s, TriggerManual)
-	if err != nil || rec.Status != skill.StatusFailed || !strings.Contains(rec.Error, "FELEK_TEST_SCRAPER_KEY is not set") {
-		t.Fatalf("missing key: %+v, %v", rec, err)
-	}
-
-	t.Setenv("FELEK_TEST_SCRAPER_KEY", "sk-scrape")
-	_, rec, err = r.Run(context.Background(), s, TriggerManual)
-	if err != nil || rec.Status != skill.StatusOK {
-		t.Fatalf("got %+v, %v", rec, err)
-	}
-	want := "https://r.example/{url}?key=[REDACTED:FELEK_TEST_SCRAPER_KEY]|Authorization: Bearer [REDACTED:FELEK_TEST_SCRAPER_KEY]\nX-Format: html"
-	if !strings.Contains(llmFake.system, want) {
-		t.Errorf("prompt lacks %q:\n%s", want, llmFake.system)
 	}
 }

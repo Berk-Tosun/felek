@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -38,9 +37,6 @@ const QuietLine = "If there is nothing worth telling the user, reply with an emp
 
 // UserMessage is the only user turn of a Run.
 const UserMessage = "Run."
-
-// ScriptTimeout is how long each script may run.
-const ScriptTimeout = 2 * time.Minute
 
 const deliveryTimeout = 2 * time.Minute
 
@@ -122,15 +118,8 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 	log = log.With("run", run.Name())
 	log.Info("run started", "trigger", trigger, "dir", run.Dir)
 
-	env, envErr := sandbox.HostEnv(cfg.Env)
+	env, envErr := sandbox.HostEnv(cfg.Scripts.Env)
 	redact := redactor(env)
-	if envErr == nil && cfg.Webscraper.Enabled {
-		var ws []string
-		var key string
-		ws, key, envErr = WebscraperEnv(r.Global.Webscraper, cfg.Webscraper.Headers)
-		redact = redactor(append(env, key))
-		env = append(env, ws...)
-	}
 
 	logFile, err := os.Create(run.LogPath())
 	if err != nil {
@@ -275,20 +264,20 @@ func (r *Runner) chat(ctx context.Context, system string, runLog io.Writer, log 
 // runScripts runs the skill's scripts in order and returns their stdout, redacted. Any script
 // that fails, times out or writes too much fails the run before the LLM is called.
 func (r *Runner) runScripts(ctx context.Context, s skill.Skill, cfg config.Skill, env []string, redact func(string) string, runLog io.Writer, log *slog.Logger) ([]Script, error) {
-	if len(cfg.Scripts) == 0 {
+	if len(cfg.Scripts.Run) == 0 {
 		return nil, nil
 	}
-	spec := sandbox.Spec{Dir: s.Dir, Enabled: r.Global.Sandbox, Network: cfg.Network, Env: env}
+	spec := sandbox.Spec{Dir: s.Dir, Enabled: r.Global.Sandbox, Network: cfg.Scripts.Network, Env: env}
 	if spec.Enabled {
 		if err := sandbox.Available(); err != nil {
 			return nil, err
 		}
 	}
 	var scripts []Script
-	for i, c := range cfg.Scripts {
-		log.Info("running script", "n", fmt.Sprintf("%d/%d", i+1, len(cfg.Scripts)), "command", c)
+	for i, c := range cfg.Scripts.Run {
+		log.Info("running script", "n", fmt.Sprintf("%d/%d", i+1, len(cfg.Scripts.Run)), "command", c)
 		start := time.Now()
-		res, err := sandbox.Run(ctx, spec, c, ScriptTimeout, cfg.MaxOutput<<10)
+		res, err := sandbox.Run(ctx, spec, c, time.Duration(cfg.Scripts.TimeoutSeconds)*time.Second, cfg.Scripts.MaxOutput<<10)
 		if err != nil {
 			return nil, fmt.Errorf("script %q: %w", c, err)
 		}
@@ -300,46 +289,15 @@ func (r *Runner) runScripts(ctx context.Context, s skill.Skill, cfg config.Skill
 		}
 		switch {
 		case res.TimedOut:
-			return nil, fmt.Errorf("script %q timed out after %s", c, ScriptTimeout)
+			return nil, fmt.Errorf("script %q timed out after %ds (scripts.timeout_seconds)", c, cfg.Scripts.TimeoutSeconds)
 		case res.ExitCode != 0:
 			return nil, fmt.Errorf("script %q exited %d%s", c, res.ExitCode, lastLine(stderr))
 		case res.Truncated:
-			return nil, fmt.Errorf("script %q wrote more than %d KB (max_output_kb)", c, cfg.MaxOutput)
+			return nil, fmt.Errorf("script %q wrote more than %d KB (scripts.max_output_kb)", c, cfg.Scripts.MaxOutput)
 		}
 		scripts = append(scripts, Script{Command: c, Stdout: stdout})
 	}
 	return scripts, nil
-}
-
-// WebscraperEnv is what scripts get for the webscraper: FELEK_WEBSCRAPER_URL, the url template
-// with {url} left in, and FELEK_WEBSCRAPER_HEADERS, one "Name: value" per line, sorted: the
-// global headers with the skill's on top, empty values dropped. {api_key} is filled in from
-// api_key_env, which is returned as NAME=value for redaction.
-func WebscraperEnv(w config.Webscraper, skillHeaders map[string]string) (env []string, key string, err error) {
-	value := ""
-	if w.APIKeyEnv != "" {
-		v, ok := os.LookupEnv(w.APIKeyEnv)
-		if !ok {
-			return nil, "", fmt.Errorf("webscraper: env %s is not set", w.APIKeyEnv)
-		}
-		value, key = v, w.APIKeyEnv+"="+v
-	}
-	fill := strings.NewReplacer("{api_key}", value).Replace
-	merged := maps.Clone(w.Headers)
-	if merged == nil {
-		merged = map[string]string{}
-	}
-	maps.Copy(merged, skillHeaders)
-	var headers []string
-	for _, name := range slices.Sorted(maps.Keys(merged)) {
-		if merged[name] != "" {
-			headers = append(headers, name+": "+fill(merged[name]))
-		}
-	}
-	return []string{
-		"FELEK_WEBSCRAPER_URL=" + fill(w.URL),
-		"FELEK_WEBSCRAPER_HEADERS=" + strings.Join(headers, "\n"),
-	}, key, nil
 }
 
 // lastLine is ": <last non-empty line>" of stderr, or "" when there is none.

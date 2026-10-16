@@ -15,13 +15,13 @@ Not in alpha:
 ## Layout
 
 ```
-~/.config/felek/config.yaml      # llm, then optional: telegram, webscraper, sandbox, defaults
+~/.config/felek/config.yaml      # llm, then optional: telegram, sandbox, defaults
 ~/.config/felek/skills/<skill>   # symlink to an added skill's folder, written by felek add/remove
 <anywhere>/<skill>/
   SKILL.md                       # the skill: instructions being refined
   ...                            # any helper files/scripts, any language
   felek/                         # everything felek owns; delete it and the skill is plain again
-    config.yaml                  # schedule, scripts, type, max_output_kb, context, network, env, webscraper, quiet, output, patch
+    config.yaml                  # schedule, scripts (run, max_output_kb, timeout_seconds, network, env), type, context, quiet, output, patch
     channel.yaml                 # written by felek: Telegram topic id
     runs/<YYYYMMDD-HHMM>/
       output.md                  # exactly what was delivered (or would have been, for a silent run)
@@ -41,11 +41,11 @@ Not in alpha:
 
 Scripts first, then exactly one LLM call; no tools, no agent loop (ADR 0002). One adapter: OpenAI-compatible Chat Completions (`base_url`, `model`, `api_key_env`) (ADR 0001).
 
-- Scripts: the skill's `scripts:` run in order, `sh -c` in the skill dir, sandboxed, 2 min timeout each. Non-zero exit, timeout or stdout over `max_output_kb` (default 128) fails the run before the LLM call. stderr goes to `run.log` only, capped at 1 MB (truncated, never fails the run).
+- Scripts: `scripts.run` runs in order, `sh -c` in the skill dir, sandboxed. Everything about scripts sits under `scripts:` (`run`, `max_output_kb`, `timeout_seconds`, `network`, `env`); `type`, `context` and the rest stay top-level. Non-zero exit, running past `scripts.timeout_seconds` (default 120) or stdout over `scripts.max_output_kb` (default 128) fails the run before the LLM call. stderr goes to `run.log` only, capped at 1 MB (truncated, never fails the run).
 - Prompt: `SKILL.md` + context (default `[datetime]`, `context: []` for none) + each script's stdout in `<script-output command="...">` + fixed line "your final message is delivered to the user as-is". User message: `Run.`. The full prompt is logged in `run.log`.
 - A script may read its own `felek/runs/` (memory, earlier feedback).
 - `type: filter` (ADR 0004): the last script prints one JSON Item per line (`title`, optional `url`, optional `text` delivered if kept; other fields for the model only); earlier scripts' stdout is context as usual. The prompt lists the Items as `<item n="1">` and asks for a JSON array of `{n, keep, reason}` instead of the final line. A reply that isn't exactly one Verdict per Item fails the run; no Items means no LLM call. felek renders the Output: kept Items as `#n **title**`, url, text; then `> skipped` and `> #n title · reason` lines (collapsed in Telegram). Without a type, the model's reply is the Output.
-- Webscraper: a fetch service (e.g. Jina Reader) configured once in the global `webscraper:` (`url` with `{url}`, `api_key_env`, `headers`; `{api_key}` is filled in). A skill with `webscraper: true`, or `webscraper: {headers: {...}}` to add or override (`""` drops) headers for that skill, e.g. the return format its script parses (needs `network: true`), gets `FELEK_WEBSCRAPER_URL` (template, `{url}` left for the script) and `FELEK_WEBSCRAPER_HEADERS` (one `Name: value` per line). The key is redacted like `env:`; unset key fails the run before scripts.
+- Fetch services (e.g. Jina Reader) are the script's business: it reads the key from `scripts.env` and calls the service itself. felek has no webscraper config.
 - Every run sends exactly one message: the output, or `❌ <skill> failed: <reason>`. Logs are never sent.
 - `quiet: true` (ADR 0005): a run with nothing to report sends nothing: a filter skill that kept no Item, or a skill without a type whose model replied empty (the prompt adds a line saying so). Failures are always sent. `run.yaml` records `silent: true`; `felek ls` notes it.
 - `output: telegram` (default) delivers to the skill's Channel; `output: console` prints to stdout of `felek run` / `felek serve` and collects no feedback. Telegram is required only by skills that output to it.
@@ -55,7 +55,7 @@ Scripts first, then exactly one LLM call; no tools, no agent loop (ADR 0002). On
 
 bwrap on Linux. Required by default; global `sandbox: false` opts out and is recorded in `run.yaml` and flagged by `felek ls`.
 
-Inside: skill dir read-only, private `/tmp`, read-only system dirs, no `$HOME`, network off unless the skill sets `network: true`. Env vars listed in the skill's `env:` are passed to scripts and their values redacted from `run.log`, `output.md` and delivered messages.
+Inside: skill dir read-only, private `/tmp`, read-only system dirs, no `$HOME`, network off unless the skill sets `scripts.network: true`. Env vars listed in the skill's `scripts.env` are passed to scripts and their values redacted from `run.log`, `output.md` and delivered messages.
 
 ## Channels
 
@@ -93,9 +93,10 @@ Sends `SKILL.md`, helper files and all feedback in `felek/runs/` to the LLM and 
 to be refined but should look similar:
 ```yaml
 schedule: "0 8 * * *"
-scripts: [python scraper.py]
+scripts:
+  run: [python scraper.py]
+  network: true
 type: filter
-network: true
 output: console
 ```
 
