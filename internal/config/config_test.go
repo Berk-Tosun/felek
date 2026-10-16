@@ -23,7 +23,7 @@ llm: {base_url: http://x/v1, model: m, api_key_env: KEY}
 telegram: {token_env: TG, chat_id: -100}
 defaults:
   context: [datetime]
-  network: true
+  scripts: {network: true}
 `
 
 func TestLoadGlobal(t *testing.T) {
@@ -64,12 +64,11 @@ func TestContextDefaultsToDatetime(t *testing.T) {
 
 func TestLoadGlobalErrors(t *testing.T) {
 	cases := map[string]string{
-		"missing fields":           `sandbox: true`,
-		"webscraper without {url}": validGlobal + "\nwebscraper: {url: https://r.example/, api_key_env: K}\n",
-		"half telegram":            strings.Replace(validGlobal, "chat_id: -100", "chat_id: 0", 1),
-		"dropped field":            validGlobal + "\nskills_dir: x\n",
-		"unknown field":            validGlobal + "\nsandbx: false\n",
-		"bad defaults":             strings.Replace(validGlobal, "[datetime]", "[weather]", 1),
+		"missing fields": `sandbox: true`,
+		"half telegram":  strings.Replace(validGlobal, "chat_id: -100", "chat_id: 0", 1),
+		"dropped field":  validGlobal + "\nskills_dir: x\n",
+		"unknown field":  validGlobal + "\nsandbx: false\n",
+		"bad defaults":   strings.Replace(validGlobal, "[datetime]", "[weather]", 1),
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -96,10 +95,8 @@ func TestLoadSkillMerge(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := Skill{
-			Scripts: []string{},
+			Scripts: Scripts{Run: []string{}, Network: true, Env: []string{}},
 			Context: []string{"datetime"},
-			Network: true,
-			Env:     []string{},
 		}
 		if !equal(s, want) {
 			t.Errorf("got %+v, want %+v", s, want)
@@ -110,10 +107,11 @@ func TestLoadSkillMerge(t *testing.T) {
 		dir := t.TempDir()
 		write(t, filepath.Join(dir, "felek", "config.yaml"), `
 schedule: "0 8 * * *"
-scripts: [python scraper.py]
+scripts:
+  run: [python scraper.py]
+  network: false
+  env: [SCRAPER_KEY]
 context: []
-network: false
-env: [SCRAPER_KEY]
 `)
 		s, err := g.LoadSkill(dir)
 		if err != nil {
@@ -121,13 +119,20 @@ env: [SCRAPER_KEY]
 		}
 		want := Skill{
 			Schedule: "0 8 * * *",
-			Scripts:  []string{"python scraper.py"},
+			Scripts:  Scripts{Run: []string{"python scraper.py"}, Network: false, Env: []string{"SCRAPER_KEY"}},
 			Context:  []string{},
-			Network:  false,
-			Env:      []string{"SCRAPER_KEY"},
 		}
 		if !equal(s, want) {
 			t.Errorf("got %+v, want %+v", s, want)
+		}
+	})
+
+	t.Run("skill scripts keep unset defaults", func(t *testing.T) {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, "felek", "config.yaml"), "scripts: {run: [python scraper.py]}")
+		s, err := g.LoadSkill(dir)
+		if err != nil || !s.Scripts.Network {
+			t.Errorf("got %+v, %v; want network from defaults", s.Scripts, err)
 		}
 	})
 
@@ -171,19 +176,21 @@ func TestOutput(t *testing.T) {
 }
 
 func TestLoadSkillErrors(t *testing.T) {
-	g := &Global{Telegram: Telegram{TokenEnv: "TG", ChatID: -100}, Webscraper: Webscraper{URL: "https://r.example/{url}"}}
+	g := &Global{Telegram: Telegram{TokenEnv: "TG", ChatID: -100}}
 	cases := map[string]string{
-		"unknown output":  `output: email`,
-		"no network":      "webscraper: true",
-		"webscraper typo": "webscraper: {header: {A: b}}\nnetwork: true",
-		"bad schedule":    `schedule: "every day"`,
-		"empty script":    `scripts: [" "]`,
-		"unknown ctx":     `context: [weather]`,
-		"unknown field":   `schedul: "0 8 * * *"`,
-		"bad env":         `env: ["A=B"]`,
-		"unknown type":    `type: digest`,
-		"filter no items": `type: filter`,
-		"negative output": `max_output_kb: -1`,
+		"unknown output":   `output: email`,
+		"bad schedule":     `schedule: "every day"`,
+		"empty script":     `scripts: {run: [" "]}`,
+		"old scripts list": `scripts: [python scraper.py]`,
+		"flat network":     `network: true`,
+		"unknown ctx":      `context: [weather]`,
+		"unknown field":    `schedul: "0 8 * * *"`,
+		"bad env":          `scripts: {env: ["A=B"]}`,
+		"unknown type":     `type: digest`,
+		"filter no items":  `type: filter`,
+		"negative output":  `scripts: {max_output_kb: -1}`,
+		"negative timeout": `scripts: {timeout_seconds: -1}`,
+		"bad timeout":      `scripts: {timeout_seconds: 2m}`,
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -196,33 +203,23 @@ func TestLoadSkillErrors(t *testing.T) {
 	}
 
 	filter := t.TempDir()
-	write(t, filepath.Join(filter, "felek", "config.yaml"), "type: filter\nscripts: [python scraper.py]")
-	if s, err := g.LoadSkill(filter); err != nil || s.Type != TypeFilter || s.MaxOutput != DefaultMaxOutputKB {
+	write(t, filepath.Join(filter, "felek", "config.yaml"), "type: filter\nscripts: {run: [python scraper.py]}")
+	if s, err := g.LoadSkill(filter); err != nil || s.Type != TypeFilter || s.Scripts.MaxOutput != DefaultMaxOutputKB || s.Scripts.TimeoutSeconds != DefaultTimeoutSeconds {
 		t.Errorf("filter skill: %+v, %v", s, err)
 	}
 	big := t.TempDir()
-	write(t, filepath.Join(big, "felek", "config.yaml"), "max_output_kb: 512")
-	if s, err := g.LoadSkill(big); err != nil || s.MaxOutput != 512 {
+	write(t, filepath.Join(big, "felek", "config.yaml"), "scripts: {max_output_kb: 512}")
+	if s, err := g.LoadSkill(big); err != nil || s.Scripts.MaxOutput != 512 {
 		t.Errorf("max_output_kb: %+v, %v", s, err)
 	}
-
-	dir := t.TempDir()
-	write(t, filepath.Join(dir, "felek", "config.yaml"), "webscraper: true\nnetwork: true")
-	if _, err := g.LoadSkill(dir); err != nil {
-		t.Errorf("webscraper skill: %v", err)
-	}
-	long := t.TempDir()
-	write(t, filepath.Join(long, "felek", "config.yaml"), "webscraper: {headers: {X-Return-Format: html}}\nnetwork: true")
-	if s, err := g.LoadSkill(long); err != nil || !s.Webscraper.Enabled || s.Webscraper.Headers["X-Return-Format"] != "html" {
-		t.Errorf("webscraper with headers: %+v, %v", s.Webscraper, err)
-	}
-	g.Webscraper = Webscraper{}
-	if _, err := g.LoadSkill(dir); err == nil {
-		t.Error("webscraper skill without a global webscraper: expected error")
+	slow := t.TempDir()
+	write(t, filepath.Join(slow, "felek", "config.yaml"), "scripts: {timeout_seconds: 300}")
+	if s, err := g.LoadSkill(slow); err != nil || s.Scripts.TimeoutSeconds != 300 {
+		t.Errorf("timeout_seconds: %+v, %v", s, err)
 	}
 }
 
 func equal(a, b Skill) bool {
-	return a.Schedule == b.Schedule && a.Network == b.Network &&
-		slices.Equal(a.Scripts, b.Scripts) && slices.Equal(a.Context, b.Context) && slices.Equal(a.Env, b.Env)
+	return a.Schedule == b.Schedule && a.Scripts.Network == b.Scripts.Network &&
+		slices.Equal(a.Scripts.Run, b.Scripts.Run) && slices.Equal(a.Context, b.Context) && slices.Equal(a.Scripts.Env, b.Scripts.Env)
 }

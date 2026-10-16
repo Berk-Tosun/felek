@@ -90,7 +90,7 @@ func cliRun(t *testing.T, args ...string) (code int, stdout, stderr string) {
 func TestCLIRun(t *testing.T) {
 	f := &fakeLLM{reply: "Iron Maiden on Friday."}
 	h := consoleHome(t, f)
-	s := h.skill("concerts", "scripts: [\"echo found: Iron Maiden\", \"echo noise >&2\"]\ncontext: [datetime]\noutput: console\n")
+	s := h.skill("concerts", "scripts: {run: [\"echo found: Iron Maiden\", \"echo noise >&2\"]}\ncontext: [datetime]\noutput: console\n")
 
 	code, stdout, stderr := cliRun(t, "--config", h.config, "run", s.Dir)
 	if code != 0 {
@@ -142,7 +142,7 @@ func TestCLIRunFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeLLM{status: tc.status}
 			h := consoleHome(t, f)
-			s := h.skill("hello", "output: console\nscripts: "+tc.scripts+"\n")
+			s := h.skill("hello", "output: console\nscripts: {run: "+tc.scripts+"}\n")
 
 			code, stdout, stderr := cliRun(t, "--config", h.config, "run", s.Dir)
 			if code != 1 || !strings.Contains(stderr, "felek: run failed") {

@@ -76,7 +76,7 @@ func row(g *config.Global, s skill.Skill, now time.Time) lsRow {
 		if cfg.Output == config.OutputConsole {
 			r.notes = append(r.notes, "console output")
 		}
-		if !g.Sandbox && len(cfg.Scripts) > 0 {
+		if !g.Sandbox && len(cfg.Scripts.Run) > 0 {
 			r.notes = append(r.notes, "UNSANDBOXED scripts")
 		}
 	}

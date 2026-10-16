@@ -74,7 +74,7 @@ telegram: {token_env: T, chat_id: -100}
 func fixture(t *testing.T, sandbox string) string {
 	t.Helper()
 	h := newHome(t, globalConfig+sandbox)
-	concerts := h.skill("concerts", "schedule: \"0 8 * * *\"\nscripts: [python scraper.py]\n")
+	concerts := h.skill("concerts", "schedule: \"0 8 * * *\"\nscripts: {run: [python scraper.py]}\n")
 	h.run(concerts, time.Date(2026, 9, 27, 8, 0, 0, 0, time.Local), skill.Record{Status: skill.StatusFailed})
 	broken := h.skill("broken", "context: [weather]\n")
 	manual := h.skill("manual", "")
@@ -216,7 +216,7 @@ func TestLsInvalidGlobalConfig(t *testing.T) {
 func TestLsMatrix(t *testing.T) {
 	h := newHome(t, globalConfig)
 	at := time.Date(2026, 9, 27, 8, 0, 0, 0, time.Local)
-	funny := h.skill("funny", "type: filter\nscripts: [python scraper.py]\n")
+	funny := h.skill("funny", "type: filter\nscripts: {run: [python scraper.py]}\n")
 	r1 := h.run(funny, at, skill.Record{Status: skill.StatusOK})
 	r1.SetItems([]skill.Item{{N: 1, Keep: true}, {N: 2, Keep: true}, {N: 3, Keep: false}, {N: 4, Keep: false}})
 	r1.AppendFeedback(at, "-2 not funny\n+3, great use of words, witty!")

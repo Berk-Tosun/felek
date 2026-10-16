@@ -20,7 +20,7 @@ Refining skills is simple in a development environment, you can correct it right
   - No database, no hidden state, only human-readable text files
 - Sandboxed execution
 - You are in complete control, no hidden operations
-- Opinated with sensible defaults
+- Opinionated with sensible defaults
 
 ## Example (Get Started)
 
@@ -43,8 +43,9 @@ track-concerts/
 4. Add `track-concerts/felek/config.yaml`:
    ```yaml
    schedule: "0 8 * * *"
-   scripts: [python scraper.py]
-   network: true
+   scripts:
+     run: [python scraper.py]
+     network: true
    ```
 5. Run `felek serve`
 
@@ -87,7 +88,7 @@ track-concerts/
       ...
       20260909-0800/
 ```
-I have the complete history of agent runs and my feedback. I can go and inspect these files. Or preferably, simply call Claude Code: "Refine track-concerts skill, see my feedback to the outputs in felek/runs." I will quickly review it... and I have an improved skill now, it will fit me better. As the last step, I delete `felek/runs/`, no need to keep them - any valuable information is integrated into the skill itself.
+I have the complete history of agent runs and my feedback. I can go and inspect these files. Or preferably, simply call Claude Code: "Refine track-concerts skill, see my feedback to the outputs in felek/runs." I will quickly review the modifications... and I have an improved skill now, it will fit me better. As the last step, I delete `felek/runs/`, no need to keep them - any valuable information is integrated into the skill itself.
 
 That is the end of the first iteration loop. I have actively used the skill and simultaneously improved it in an async way. This was a simplified example; felek can do more, see full documentation.
 
@@ -96,12 +97,12 @@ That is the end of the first iteration loop. I have actively used the skill and 
 A skill is just a folder. felek keeps everything it owns in a `felek/` subfolder, so the skill stays portable: any harness can use it, and deleting `felek/` makes it a plain skill again.
 
 ```
-~/.config/felek/config.yaml      # llm, telegram (optional), webscraper (optional), defaults, sandbox
+~/.config/felek/config.yaml      # llm, telegram (optional), sandbox, defaults
 
 ~/anywhere/track-concerts/
   SKILL.md  scraper.py  ...      # the portable skill, any helper files
   felek/                         # felek's part, removable
-    config.yaml                  # type, schedule, scripts, context, network, env
+    config.yaml                  # schedule, scripts, type, context, quiet, output
     channel.yaml                 # managed by felek: Topic id
     runs/20261118-0800/
       output.md                  # exactly what was delivered
@@ -149,16 +150,11 @@ telegram:                          # optional; needed by skills with output: tel
   token_env: TELEGRAM_BOT_TOKEN    # name of the env var holding the bot token
   chat_id: -1001234567890          # a private group with Topics enabled
 
-webscraper:                        # optional fetch service for scripts of skills with webscraper: true
-  url: https://r.jina.ai/{url}       # {url} is left for the script to fill in; {api_key} is filled in by felek
-  api_key_env: JINA_API_KEY          # optional
-  headers:
-    Authorization: Bearer {api_key}
-
 sandbox: true                      # default; `false` runs scripts unsandboxed, recorded in run.yaml and flagged by `felek ls`
 
 defaults:                          # any per-skill setting below; a skill's own config wins
-  network: true
+  scripts:
+    network: true
 ```
 
 Telegram setup: create a group, enable Topics, add the bot (from @BotFather) and make it an admin with "Manage Topics". felek creates one topic per skill on first delivery. To find `chat_id`, send a message in the group and open `https://api.telegram.org/bot<token>/getUpdates`.
@@ -167,23 +163,30 @@ Telegram setup: create a group, enable Topics, add the bot (from @BotFather) and
 
 ```yaml
 schedule: "0 8 * * 5"     # required for felek add/serve. cron, local time: 5 fields, or @daily / @hourly / ...; omit for manual-only
-scripts:                  # run in order before the LLM call: `sh -c` in the skill dir, sandboxed, 2 min timeout
-  - python scraper.py     # stdout goes into the prompt; stderr only into run.log (up to 1 MB)
+scripts:                  # run before the LLM call, sandboxed
+  run:                    # in order, `sh -c` in the skill dir
+    - python scraper.py   # stdout goes into the prompt; stderr only into run.log (up to 1 MB)
+  max_output_kb: 128      # stdout per script (default 128); more fails the run
+  timeout_seconds: 120    # per script (default 120); longer fails the run
+  network: true           # network access (default false)
+  env: [SCRAPER_API_KEY]  # env vars passed to scripts; their values are redacted from run.log, output.md and messages
 type: filter              # see "Filter skills" below; without a type, the model's reply is the output
-max_output_kb: 128        # stdout per script (default 128); more fails the run
 context: [datetime]       # facts added to the prompt (default [datetime]; [] for none); datetime = current local date and time
-network: true             # network access for scripts (default false)
-env: [SCRAPER_API_KEY]    # env vars passed to scripts; their values are redacted from run.log, output.md and messages
-webscraper: true          # scripts get FELEK_WEBSCRAPER_URL and FELEK_WEBSCRAPER_HEADERS ("Name: value" lines); needs network: true
-                          # or a mapping adding headers to the global ones ("" drops one):
-                          # webscraper: {headers: {X-Return-Format: html}}
 quiet: true               # send nothing when there is nothing to report (empty reply, or a filter that kept nothing); failures are always sent
 output: telegram          # telegram (default): the skill's topic, replies become feedback; console: printed to stdout of felek run / serve
 ```
 
-Each setting replaces the default as a whole (`scripts: []` means no scripts).
+Each setting replaces the default as a whole, also inside `scripts:` (`run: []` means no scripts).
 
-A run is: scripts, then exactly one LLM call, whose answer is delivered. There are no tools and no agent loop, so any model works, with full reasoning. Scripts are expected to be mature: a non-zero exit, a timeout or more stdout than `max_output_kb` fails the run before the LLM is called, and you get `❌ <skill> failed: script "python scraper.py" exited 1: <last stderr line>`. Improve the script, not the prompt, when the data is wrong. A script that needs past runs (e.g. to skip what it already reported) can read `felek/runs/`.
+Descriping the skill in SKILL.md is rarely enough. It often needs to be supplemented by some custom scripts.
+
+A felek run first executes the scripts, then makes the single LLM call. The answer is delivered.
+
+Scripts must be reliable. A non-zero exit, a timeout or too much stdout (`max_output_kb`) fails the run before the LLM call. You get:
+
+```
+❌ <skill> failed: script "python scraper.py" exited 1: <last stderr line>
+```
 
 ### Filter skills
 
