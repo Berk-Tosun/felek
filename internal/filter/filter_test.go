@@ -114,12 +114,12 @@ func TestMatrix(t *testing.T) {
 		t.Errorf("string = %q", got)
 	}
 
-	// A silent run: only labeled Verdicts count, the rest were never seen.
+	// An unseen run: only labeled Verdicts count, the rest were never seen.
 	m.Add(vs[2:], map[int]Label{3: {N: 3, Keep: true}}, false)
-	if m != (Matrix{TP: 2, FP: 1, FN: 2, TN: 2, Unreviewed: 2}) {
+	if m != (Matrix{TP: 2, FP: 1, FN: 2, TN: 2, Unseen: 2}) {
 		t.Errorf("after silent run: matrix = %+v", m)
 	}
-	if got := m.String(); got != "P 0.67 R 0.50 (TP 2 FP 1 FN 2 TN 2) unreviewed 2" {
+	if got := m.String(); got != "P 0.67 R 0.50 (TP 2 FP 1 FN 2 TN 2) unseen 2" {
 		t.Errorf("after silent run: string = %q", got)
 	}
 }

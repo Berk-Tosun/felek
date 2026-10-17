@@ -164,22 +164,22 @@ func Labels(feedback string) map[int]Label {
 }
 
 // Matrix counts Verdicts against the truth: an Item's Label, or the Verdict itself when the
-// user saw it and said nothing (silence is agreement). An unlabeled Verdict of a run that sent
-// nothing was never seen: it is Unreviewed, not counted as correct.
+// user saw it and said nothing (silence is agreement). An unlabeled Verdict of a run the user
+// never saw (silent, no Feedback) is Unseen, not counted as correct.
 type Matrix struct {
 	TP, FP, FN, TN int
-	Unreviewed     int
+	Unseen         int
 }
 
-// Add counts one run's Verdicts and Labels; sent is false for a silent run. Labels of handles
-// the run doesn't have are ignored.
-func (m *Matrix) Add(vs []Verdict, labels map[int]Label, sent bool) {
+// Add counts one run's Verdicts and Labels; seen is false for a silent run without Feedback.
+// Labels of handles the run doesn't have are ignored.
+func (m *Matrix) Add(vs []Verdict, labels map[int]Label, seen bool) {
 	for _, v := range vs {
 		truth := v.Keep
 		if l, ok := labels[v.N]; ok {
 			truth = l.Keep
-		} else if !sent {
-			m.Unreviewed++
+		} else if !seen {
+			m.Unseen++
 			continue
 		}
 		switch {
@@ -195,12 +195,17 @@ func (m *Matrix) Add(vs []Verdict, labels map[int]Label, sent bool) {
 	}
 }
 
-// String is "P 0.80 R 0.67 (TP 8 FP 2 FN 4 TN 30)", then " unreviewed 12" if any; a ratio
+// Merge adds o's counts to m.
+func (m *Matrix) Merge(o Matrix) {
+	m.TP, m.FP, m.FN, m.TN, m.Unseen = m.TP+o.TP, m.FP+o.FP, m.FN+o.FN, m.TN+o.TN, m.Unseen+o.Unseen
+}
+
+// String is "P 0.80 R 0.67 (TP 8 FP 2 FN 4 TN 30)", then " unseen 12" if any; a ratio
 // with nothing to divide is "-".
 func (m Matrix) String() string {
 	s := fmt.Sprintf("P %s R %s (TP %d FP %d FN %d TN %d)", ratio(m.TP, m.TP+m.FP), ratio(m.TP, m.TP+m.FN), m.TP, m.FP, m.FN, m.TN)
-	if m.Unreviewed > 0 {
-		s += fmt.Sprintf(" unreviewed %d", m.Unreviewed)
+	if m.Unseen > 0 {
+		s += fmt.Sprintf(" unseen %d", m.Unseen)
 	}
 	return s
 }
