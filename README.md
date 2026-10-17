@@ -207,7 +207,7 @@ Friday, Paris
 > #2 Celine Dion · pop
 ```
 
-So you can correct both kinds of mistakes. Reply `-1` (should not be here) or `+2` (should be), optionally with a note: `+2, she covers AC/DC now`. Items you don't mention count as correct, and `felek ls` shows precision and recall over the runs in `felek/runs/`.
+So you can correct both kinds of mistakes. Reply `-1` (should not be here) or `+2` (should be), optionally with a note: `+2, she covers AC/DC now`. Items you don't mention count as correct, and `felek ls` shows precision and recall over the runs in `felek/runs/`. A `quiet` run that sent nothing is the exception: you never saw its items, so the ones you don't label count as unreviewed.
 
 ## The Project Name - felek
 

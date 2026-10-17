@@ -231,7 +231,7 @@ func TestRunFilter(t *testing.T) {
 	os.WriteFile(filepath.Join(s.Dir, "items.jsonl"), []byte(`{"title": "Iron Maiden", "url": "https://x/1", "text": "Friday, Paris", "genre": "metal"}
 {"title": "Celine Dion", "url": "https://x/2"}
 `), 0o644)
-	l.reply = "```json\n[{\"n\": 1, \"keep\": true, \"reason\": \"rock\"}, {\"n\": 2, \"keep\": false, \"reason\": \"pop\"}]\n```"
+	l.reply = "```json\n[{\"n\": 1, \"reason\": \"rock\", \"keep\": true}, {\"n\": 2, \"reason\": \"pop\", \"keep\": false}]\n```"
 
 	run, rec, err := r.Run(context.Background(), s, TriggerManual)
 	if err != nil || rec.Status != skill.StatusOK {
@@ -317,7 +317,7 @@ func TestRunQuiet(t *testing.T) {
 func TestRunFilterQuiet(t *testing.T) {
 	r, l, m, s := setup(t, "type: filter\nquiet: true\nscripts: {run: [cat items.jsonl]}\n")
 	os.WriteFile(filepath.Join(s.Dir, "items.jsonl"), []byte(`{"title": "Celine Dion"}`), 0o644)
-	l.reply = `[{"n": 1, "keep": false, "reason": "pop"}]`
+	l.reply = `[{"n": 1, "reason": "pop", "keep": false}]`
 	run, rec, err := r.Run(context.Background(), s, TriggerManual)
 	if err != nil || !rec.Silent || len(m.sent) != 0 {
 		t.Errorf("nothing kept: got %+v, %v, sent %q", rec, err, m.sent)
@@ -326,7 +326,7 @@ func TestRunFilterQuiet(t *testing.T) {
 		t.Errorf("output.md must keep the skipped list for labels: %q", got)
 	}
 
-	l.reply = `[{"n": 1, "keep": true, "reason": "covers AC/DC"}]`
+	l.reply = `[{"n": 1, "reason": "covers AC/DC", "keep": true}]`
 	if _, rec, _ = r.Run(context.Background(), s, TriggerManual); rec.Silent || len(m.sent) != 1 {
 		t.Errorf("kept: got %+v, sent %q", rec, m.sent)
 	}
