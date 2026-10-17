@@ -38,7 +38,7 @@ func New(configPath string, log *slog.Logger, console io.Writer) (*Server, error
 		return nil, err
 	}
 	if !g.Sandbox {
-		log.Warn("sandbox disabled: skills run commands directly on this machine")
+		log.Warn("not sandboxed (sandbox: false)")
 	}
 	return &Server{configPath: configPath, log: log, console: console, errs: map[string]string{}}, nil
 }
