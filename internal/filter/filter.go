@@ -13,8 +13,8 @@ import (
 )
 
 // Instruction replaces the usual final line of the prompt for a filter skill.
-const Instruction = `Judge every item above by the instructions. Reply with only a JSON array, one object per item, in order:
-[{"n": 1, "keep": true, "reason": "<a few words>"}, ...]
+const Instruction = `Judge every item above by the instructions. Reply with only a JSON array, one object per item, in order, each reason before its decision:
+[{"n": 1, "reason": "<a few words>", "keep": true}, ...]
 No other text.`
 
 // NothingKept is the Output's first line when the model keeps no Item.
@@ -164,17 +164,23 @@ func Labels(feedback string) map[int]Label {
 }
 
 // Matrix counts Verdicts against the truth: an Item's Label, or the Verdict itself when the
-// user said nothing (silence is agreement).
+// user saw it and said nothing (silence is agreement). An unlabeled Verdict of a run that sent
+// nothing was never seen: it is Unreviewed, not counted as correct.
 type Matrix struct {
 	TP, FP, FN, TN int
+	Unreviewed     int
 }
 
-// Add counts one run's Verdicts and Labels. Labels of handles the run doesn't have are ignored.
-func (m *Matrix) Add(vs []Verdict, labels map[int]Label) {
+// Add counts one run's Verdicts and Labels; sent is false for a silent run. Labels of handles
+// the run doesn't have are ignored.
+func (m *Matrix) Add(vs []Verdict, labels map[int]Label, sent bool) {
 	for _, v := range vs {
 		truth := v.Keep
 		if l, ok := labels[v.N]; ok {
 			truth = l.Keep
+		} else if !sent {
+			m.Unreviewed++
+			continue
 		}
 		switch {
 		case v.Keep && truth:
@@ -189,9 +195,14 @@ func (m *Matrix) Add(vs []Verdict, labels map[int]Label) {
 	}
 }
 
-// String is "P 0.80 R 0.67 (TP 8 FP 2 FN 4 TN 30)"; a ratio with nothing to divide is "-".
+// String is "P 0.80 R 0.67 (TP 8 FP 2 FN 4 TN 30)", then " unreviewed 12" if any; a ratio
+// with nothing to divide is "-".
 func (m Matrix) String() string {
-	return fmt.Sprintf("P %s R %s (TP %d FP %d FN %d TN %d)", ratio(m.TP, m.TP+m.FP), ratio(m.TP, m.TP+m.FN), m.TP, m.FP, m.FN, m.TN)
+	s := fmt.Sprintf("P %s R %s (TP %d FP %d FN %d TN %d)", ratio(m.TP, m.TP+m.FP), ratio(m.TP, m.TP+m.FN), m.TP, m.FP, m.FN, m.TN)
+	if m.Unreviewed > 0 {
+		s += fmt.Sprintf(" unreviewed %d", m.Unreviewed)
+	}
+	return s
 }
 
 func ratio(a, b int) string {

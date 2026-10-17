@@ -108,7 +108,7 @@ func row(g *config.Global, s skill.Skill, now time.Time) lsRow {
 }
 
 // matrix sums the confusion matrix of every run in runs/ that judged Items; ok is false when
-// none did.
+// none did. A silent run's unlabeled Items count as unreviewed.
 func matrix(s skill.Skill) (m filter.Matrix, ok bool, err error) {
 	runs, err := s.Runs()
 	if err != nil {
@@ -126,11 +126,15 @@ func matrix(s skill.Skill) (m filter.Matrix, ok bool, err error) {
 		if err != nil {
 			return m, false, err
 		}
+		rec, err := run.Record()
+		if err != nil {
+			return m, false, err
+		}
 		verdicts := make([]filter.Verdict, len(items))
 		for i, it := range items {
 			verdicts[i] = filter.Verdict{N: it.N, Keep: it.Keep}
 		}
-		m.Add(verdicts, filter.Labels(feedback))
+		m.Add(verdicts, filter.Labels(feedback), !rec.Silent)
 		ok = true
 	}
 	return m, ok, nil

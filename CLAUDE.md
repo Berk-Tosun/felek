@@ -44,10 +44,10 @@ Scripts first, then exactly one LLM call; no tools, no agent loop (ADR 0002). On
 - Scripts: `scripts.run` runs in order, `sh -c` in the skill dir, sandboxed. Everything about scripts sits under `scripts:` (`run`, `max_output_kb`, `timeout_seconds`, `network`, `env`); `type`, `context` and the rest stay top-level. Non-zero exit, running past `scripts.timeout_seconds` (default 120) or stdout over `scripts.max_output_kb` (default 128) fails the run before the LLM call. stderr goes to `run.log` only, capped at 1 MB (truncated, never fails the run).
 - Prompt: `SKILL.md` + context (default `[datetime]`, `context: []` for none) + each script's stdout in `<script-output command="...">` + fixed line "your final message is delivered to the user as-is". User message: `Run.`. The full prompt is logged in `run.log`.
 - A script may read its own `felek/runs/` (memory, earlier feedback).
-- `type: filter` (ADR 0004): the last script prints one JSON Item per line (`title`, optional `url`, optional `text` delivered if kept; other fields for the model only); earlier scripts' stdout is context as usual. The prompt lists the Items as `<item n="1">` and asks for a JSON array of `{n, keep, reason}` instead of the final line. A reply that isn't exactly one Verdict per Item fails the run; no Items means no LLM call. felek renders the Output: kept Items as `#n **title**`, url, text; then `> skipped` and `> #n title · reason` lines (collapsed in Telegram). Without a type, the model's reply is the Output.
+- `type: filter` (ADR 0004): the last script prints one JSON Item per line (`title`, optional `url`, optional `text` delivered if kept; other fields for the model only); earlier scripts' stdout is context as usual. The prompt lists the Items as `<item n="1">` and asks for a JSON array of `{n, reason, keep}` (reason first, so the model reasons before it decides) instead of the final line. A reply that isn't exactly one Verdict per Item fails the run; no Items means no LLM call. felek renders the Output: kept Items as `#n **title**`, url, text; then `> skipped` and `> #n title · reason` lines (collapsed in Telegram). Without a type, the model's reply is the Output.
 - Fetch services (e.g. Jina Reader) are the script's business: it reads the key from `scripts.env` and calls the service itself. felek has no webscraper config.
 - Every run sends exactly one message: the output, or `❌ <skill> failed: <reason>`. Logs are never sent.
-- `quiet: true` (ADR 0005): a run with nothing to report sends nothing: a filter skill that kept no Item, or a skill without a type whose model replied empty (the prompt adds a line saying so). Failures are always sent. `run.yaml` records `silent: true`; `felek ls` notes it.
+- `quiet: true` (ADR 0005): a run with nothing to report sends nothing: a filter skill that kept no Item, or a skill without a type whose model replied empty (the prompt adds a line saying so). Failures are always sent. `run.yaml` records `silent: true`; `felek ls` notes it and counts its unlabeled Items as unreviewed, not correct.
 - `output: telegram` (default) delivers to the skill's Channel; `output: console` prints to stdout of `felek run` / `felek serve` and collects no feedback. Telegram is required only by skills that output to it.
 - Missed schedules (machine off) are skipped. A tick while the skill is still running is skipped.
 
@@ -64,7 +64,7 @@ One Channel per skill, never shared. In Telegram: a forum topic in a private gro
 - Reply to a message: attaches to that exact run (matched via `run.yaml`).
 - Plain message in the topic: attaches to the skill's latest run.
 - felek never replies to feedback.
-- Label: a feedback line `+12` (Item 12 should be kept) or `-4` (should be skipped), optionally followed by a note (`+12, witty!`). Parsed from `feedback.md` when read; a later Label wins. Unlabeled Items count as correct.
+- Label: a feedback line `+12` (Item 12 should be kept) or `-4` (should be skipped), optionally followed by a note (`+12, witty!`). Parsed from `feedback.md` when read; a later Label wins. Unlabeled Items count as correct, except in a silent run, where they count as unreviewed (never seen).
 
 ## CLI
 
@@ -72,7 +72,7 @@ One Channel per skill, never shared. In Telegram: a forum topic in a private gro
 Daemon. Fires schedules, polls the messenger and appends feedback to `feedback.md`. Keeps no config in memory: each tick and each message re-reads it from disk, so edits apply within the minute and never trigger a run.
 
 #### felek ls
-Stateless. Lists added skills, schedule, next run, last run status, the confusion matrix of filter skills over their `felek/runs/` (precision, recall, TP/FP/FN/TN), config errors, sandbox warnings, and added skills whose folder is gone.
+Stateless. Lists added skills, schedule, next run, last run status, the confusion matrix of filter skills over their `felek/runs/` (precision, recall, TP/FP/FN/TN, unreviewed), config errors, sandbox warnings, and added skills whose folder is gone.
 
 #### felek add \<path>
 Adds the skill folder at path: a symlink in `skills/`. `serve` schedules it and collects its feedback. Adding it again is a no-op.

@@ -105,12 +105,21 @@ func TestMatrix(t *testing.T) {
 		t.Errorf("empty: %q", got)
 	}
 	vs := []Verdict{{1, true, ""}, {2, true, ""}, {3, false, ""}, {4, false, ""}, {5, false, ""}}
-	m.Add(vs, map[int]Label{2: {N: 2, Keep: false}, 3: {N: 3, Keep: true}, 4: {N: 4, Keep: false}, 9: {N: 9, Keep: true}})
-	m.Add(vs[:1], nil)
+	m.Add(vs, map[int]Label{2: {N: 2, Keep: false}, 3: {N: 3, Keep: true}, 4: {N: 4, Keep: false}, 9: {N: 9, Keep: true}}, true)
+	m.Add(vs[:1], nil, true)
 	if m != (Matrix{TP: 2, FP: 1, FN: 1, TN: 2}) {
 		t.Errorf("matrix = %+v", m)
 	}
 	if got := m.String(); got != "P 0.67 R 0.67 (TP 2 FP 1 FN 1 TN 2)" {
 		t.Errorf("string = %q", got)
+	}
+
+	// A silent run: only labeled Verdicts count, the rest were never seen.
+	m.Add(vs[2:], map[int]Label{3: {N: 3, Keep: true}}, false)
+	if m != (Matrix{TP: 2, FP: 1, FN: 2, TN: 2, Unreviewed: 2}) {
+		t.Errorf("after silent run: matrix = %+v", m)
+	}
+	if got := m.String(); got != "P 0.67 R 0.50 (TP 2 FP 1 FN 2 TN 2) unreviewed 2" {
+		t.Errorf("after silent run: string = %q", got)
 	}
 }

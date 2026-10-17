@@ -223,6 +223,9 @@ func TestLsMatrix(t *testing.T) {
 	h.run(funny, at.Add(time.Hour), skill.Record{Status: skill.StatusFailed}) // no items.yaml
 	r3 := h.run(funny, at.Add(2*time.Hour), skill.Record{Status: skill.StatusOK})
 	r3.SetItems([]skill.Item{{N: 1, Keep: true}, {N: 2, Keep: false}})
+	r4 := h.run(funny, at.Add(3*time.Hour), skill.Record{Status: skill.StatusOK, Silent: true})
+	r4.SetItems([]skill.Item{{N: 1, Keep: false}, {N: 2, Keep: false}, {N: 3, Keep: false}})
+	r4.AppendFeedback(at.Add(4*time.Hour), "+2")
 	plain := h.skill("plain", "")
 	h.run(plain, at, skill.Record{Status: skill.StatusOK})
 	h.add(funny)
@@ -230,6 +233,6 @@ func TestLsMatrix(t *testing.T) {
 
 	lines := ls(t, h.config)
 	assertContains(t, lines[0], "MATRIX")
-	assertContains(t, line(t, lines, "funny"), "P 0.67 R 0.67 (TP 2 FP 1 FN 1 TN 2)")
+	assertContains(t, line(t, lines, "funny"), "P 0.67 R 0.50 (TP 2 FP 1 FN 2 TN 2) unreviewed 2")
 	assertLacks(t, line(t, lines, "plain"), "TP")
 }

@@ -4,5 +4,5 @@ Every Run sends exactly one message by default, so the user always knows the Ski
 
 ## Consequences
 
-- A silent Run still writes `output.md` (for a filter Skill, the skipped Items, so false negatives can be labeled) and `silent: true` in `run.yaml`; `felek ls` notes it.
+- A silent Run still writes `output.md` (for a filter Skill, the skipped Items, so false negatives can be labeled) and `silent: true` in `run.yaml`; `felek ls` notes it. Its unlabeled Items were never seen, so the confusion matrix counts them as unreviewed, not as correct: silence is agreement only when something was sent.
 - Feedback on a silent Run goes in as a plain message in the Channel, which attaches to the latest Run.
