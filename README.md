@@ -135,7 +135,7 @@ Flags:
   --version        print the version
 ```
 
-Install: `go install github.com/Berk-Tosun/felek@latest` (Go 1.27+). Linux needs `bwrap` (package `bubblewrap`) for the sandbox.
+Install: `CGO_ENABLED=0 go install github.com/Berk-Tosun/felek@latest` (Go 1.27+). Linux needs `bwrap` (package `bubblewrap`) for the sandbox.
 
 ## Configuration
 
