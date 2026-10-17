@@ -2,15 +2,15 @@
 
 ## Motivation
 
-LLMs are all about feedback, and the most crucial feedback is from us, humans.
-There are many personal agents available but they all lack
-a streamlined way to incorporate human feedback.
-
-Agentic systems tend to get stuck in loops and go off track in the absence of human feedback. For simpler tasks, a good output can be more reliably achieved in a single LLM call. The key is a well defined instruction (skill) for the LLM.
-
 felek is a skill runner that allows you to continuously improve your agentic skills. While using your skills, you refine them until they do exactly what you want. No one can perfectly describe a skill the first time; it requires iterations. felek makes the process easy and straightforward.
 
-Refining skills is simple in a development environment, you can correct it right then and no extra tooling like felek is required. felek is designed to tackle scheduled, async tasks. felek is complementary to agent harnesses like Claude Code, not a replacement: you develop skills in your preferred way, felek runs them on a schedule and collects your feedback, enabling you to further develop them.
+LLMs are all about feedback, and the most crucial feedback is from us, humans.
+There are many personal agents available but they all lack
+a streamlined way to incorporate human feedback. Yet, they have feature bloat.
+
+Agentic systems tend to get stuck in loops and go off track in the absence of human feedback. For simpler tasks, a good output can be more reliably achieved in a single LLM call. The key is a well defined instruction (skill) for the LLM. felek will get you there.
+
+felek is designed to tackle scheduled, async tasks. felek is complementary to agent harnesses like Claude Code, not a replacement: you develop skills in your preferred way, felek runs them on a schedule and collects your feedback, enabling you to further develop them.
 
 ## Features
 - Quick to set up
@@ -124,7 +124,8 @@ Commands:
   serve            start the daemon: runs added skills, collects feedback
   ls [flags]       list skills: schedule, next run, status, runs, errors
     --runs         one line per run: status, feedback, seen
-    --cm           add confusion matrix of filter skills: precision, recall
+    --cm           show confusion matrix of filter skills: precision, recall
+    --path         show each skill's folder
   add <path>       add the skill folder at path for felek serve
   remove <skill>   remove an added skill; its folder is untouched
   run <path>       run the skill folder at path now, like a scheduled run
@@ -137,8 +138,6 @@ Flags:
 Install: `go install github.com/Berk-Tosun/felek@latest` (Go 1.27+). Linux needs `bwrap` (package `bubblewrap`) for the sandbox.
 
 ## Configuration
-
-Unknown keys are errors, so typos show up in `felek ls` instead of being silently ignored.
 
 ### Global: `~/.config/felek/config.yaml`
 

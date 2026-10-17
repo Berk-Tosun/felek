@@ -31,6 +31,8 @@ func TestCLIUsage(t *testing.T) {
 		{[]string{"--config", cfg, "ls", "--help"}, 0, "--cm"},
 		{[]string{"--config", cfg, "ls", "--cm"}, 0, "MATRIX"},
 		{[]string{"--config", cfg, "ls", "--runs", "--cm"}, 0, "SEEN"},
+		{[]string{"--config", cfg, "ls", "--path"}, 0, "PATH"},
+		{[]string{"--config", cfg, "ls", "--help"}, 0, "--path"},
 		{[]string{"--config", cfg, "ls", "extra"}, 2, `felek: ls: unexpected argument "extra"`},
 		{[]string{"ls", "--config", cfg}, 2, "--config goes before the command"},
 		{[]string{"ls", "--config=" + cfg}, 2, "--config goes before the command"},
@@ -133,7 +135,7 @@ func TestCLIRun(t *testing.T) {
 	if stdout != "Iron Maiden on Friday.\n" {
 		t.Errorf("stdout = %q", stdout)
 	}
-	assertContains(t, stderr, "msg=\"running script\"", "msg=\"calling llm\"", "status=ok tokens=7")
+	assertContains(t, stderr, "msg=\"running script\"", "msg=\"calling llm\"", "status=ok tokens=7", "not sandboxed (sandbox: false)")
 	system, _ := f.system.Load().(string)
 	assertContains(t, system, "Say hi.", "Current date and time:", "<script-output command=\"echo found: Iron Maiden\">\nfound: Iron Maiden\n")
 
@@ -235,7 +237,7 @@ func TestCLIAddRemove(t *testing.T) {
 	if code, _, _ := cliRun(t, "--config", h.config, "add", s.Dir); code != 0 {
 		t.Error("adding again must be a no-op")
 	}
-	assertContains(t, line(t, ls(t, h.config), "news"), "0 7 * * *", "console output")
+	assertContains(t, line(t, ls(t, h.config), "news"), "0 7 * * *")
 
 	clash := filepath.Join(h.root, "other", "news")
 	writeFile(t, filepath.Join(clash, "SKILL.md"), "x")
@@ -250,10 +252,10 @@ func TestCLIAddRemove(t *testing.T) {
 		t.Errorf("add broken: exit %d", code)
 	}
 	assertContains(t, stdout, "warning:", `schedule "never"`, "added broken")
-	assertLacks(t, stdout, "manual only", "next")
+	assertLacks(t, stdout, "(manual)", "next")
 
 	manual := h.skill("manual", "output: console\n")
-	if _, stdout, _ = cliRun(t, "--config", h.config, "add", manual.Dir); stdout != "added manual: "+manual.Dir+" (manual only)\n" {
+	if _, stdout, _ = cliRun(t, "--config", h.config, "add", manual.Dir); stdout != "added manual: "+manual.Dir+" (manual)\n" {
 		t.Errorf("add manual: stdout %q", stdout)
 	}
 

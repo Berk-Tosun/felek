@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,11 +96,24 @@ func ls(t *testing.T, config string) []string {
 
 func lsWith(t *testing.T, config string, opts lsOptions) []string {
 	t.Helper()
-	var out strings.Builder
-	if err := cmdLs(config, &out, lsNow, opts); err != nil {
+	lines, _ := lsAll(t, config, opts)
+	return lines
+}
+
+// lsAll returns the lines of the table and of stderr: the errors, then the warnings.
+func lsAll(t *testing.T, config string, opts lsOptions) (table, stderr []string) {
+	t.Helper()
+	var out, errOut strings.Builder
+	if err := cmdLs(config, &out, &errOut, lsNow, opts); err != nil {
 		t.Fatal(err)
 	}
-	return strings.Split(strings.TrimSpace(out.String()), "\n")
+	split := func(s string) []string {
+		if s = strings.TrimSpace(s); s == "" {
+			return nil
+		}
+		return strings.Split(s, "\n")
+	}
+	return split(out.String()), split(errOut.String())
 }
 
 // line returns the ls line of the named skill.
@@ -133,24 +147,64 @@ func assertLacks(t *testing.T, s string, unwanted ...string) {
 }
 
 func TestLs(t *testing.T) {
-	lines := ls(t, fixture(t, "sandbox: false"))
-	if len(lines) != 6 || !strings.HasPrefix(lines[0], "WARNING: sandbox disabled") {
-		t.Fatalf("unexpected output:\n%s", strings.Join(lines, "\n"))
+	lines, stderr := lsAll(t, fixture(t, "sandbox: false"), lsOptions{})
+	if len(lines) != 5 || len(stderr) != 3 {
+		t.Fatalf("unexpected output:\n%s\nstderr:\n%s", strings.Join(lines, "\n"), strings.Join(stderr, "\n"))
 	}
-	assertContains(t, lines[1], "SKILL", "SCHEDULE", "NEXT", "STATUS", "RUNS", "NOTES")
-	assertLacks(t, lines[1], "LAST", "MATRIX")
-	assertContains(t, lines[2], "broken", "CONFIG ERROR", `unknown context "weather"`)
-	assertContains(t, lines[3], "concerts", "0 8 * * *", "2026-09-29 08:00", "failed", "1 runs, 0 feedback", "UNSANDBOXED scripts")
-	assertContains(t, lines[4], "manual", "interrupted", "manual only")
-	assertContains(t, lines[5], "gone", "MISSING")
+	assertContains(t, lines[0], "SKILL", "SCHEDULE", "NEXT", "STATUS", "RUNS")
+	assertLacks(t, lines[0], "LAST", "MATRIX", "NOTES")
+	assertContains(t, lines[1], "broken", "config error")
+	assertContains(t, lines[2], "concerts", "0 8 * * *", "2026-09-29 08:00", "failed", "1 runs, 0 feedback")
+	assertLacks(t, lines[2], "UNSANDBOXED")
+	assertContains(t, lines[3], "manual", "interrupted")
+	assertContains(t, lines[4], "gone", "missing")
+	// On stderr: the errors behind the statuses, then the warnings; paths in a skill relative to it.
+	if stderr[0] != `error: broken: felek/config.yaml: unknown context "weather" (known: datetime)` {
+		t.Errorf("stderr[0] = %q", stderr[0])
+	}
+	assertContains(t, stderr[1], "error: gone: no SKILL.md in ")
+	if stderr[2] != "warning: concerts: not sandboxed (sandbox: false)" {
+		t.Errorf("stderr[2] = %q", stderr[2])
+	}
+}
+
+func TestLsPath(t *testing.T) {
+	cfg := fixture(t, "")
+	root, _ := filepath.EvalSymlinks(filepath.Dir(cfg))
+	t.Setenv("HOME", root)
+
+	lines := lsWith(t, cfg, lsOptions{path: true, matrix: true})
+	assertContains(t, lines[0], "MATRIX", "PATH")
+	if !strings.HasSuffix(lines[0], "PATH") {
+		t.Errorf("PATH is the last column: %q", lines[0])
+	}
+	if l := line(t, lines, "concerts"); !strings.HasSuffix(l, " ~/elsewhere/concerts") {
+		t.Errorf("concerts: %q", l)
+	}
+	if l := line(t, lines, "gone"); !strings.HasSuffix(l, " ~/gone") {
+		t.Errorf("a missing skill shows where it was: %q", l)
+	}
+	if l := line(t, lsWith(t, cfg, lsOptions{runs: true, path: true}), "concerts"); !strings.HasSuffix(l, " ~/elsewhere/concerts") {
+		t.Errorf("--runs: %q", l)
+	}
+	assertLacks(t, ls(t, cfg)[0], "PATH")
+
+	t.Setenv("HOME", t.TempDir()) // skills outside the home directory keep their full path
+	assertContains(t, line(t, lsWith(t, cfg, lsOptions{path: true}), "concerts"), filepath.Join(root, "elsewhere", "concerts"))
+}
+
+func TestLsRunsWarns(t *testing.T) {
+	_, stderr := lsAll(t, fixture(t, "sandbox: false"), lsOptions{runs: true})
+	if len(stderr) != 1 || stderr[0] != "warning: concerts: not sandboxed (sandbox: false)" {
+		t.Errorf("stderr = %q", stderr)
+	}
 }
 
 func TestLsSandboxed(t *testing.T) {
-	lines := ls(t, fixture(t, ""))
-	if strings.HasPrefix(lines[0], "WARNING") {
-		t.Errorf("sandbox is on by default, got %q", lines[0])
+	for _, opts := range []lsOptions{{}, {runs: true}} {
+		_, stderr := lsAll(t, fixture(t, ""), opts)
+		assertLacks(t, strings.Join(stderr, "\n"), "warning")
 	}
-	assertLacks(t, line(t, lines, "concerts"), "UNSANDBOXED")
 }
 
 func TestLsEmpty(t *testing.T) {
@@ -163,7 +217,9 @@ func TestLsEmpty(t *testing.T) {
 	// Only a dangling link: still listed, so the user sees it is gone.
 	os.MkdirAll(filepath.Join(h.root, "skills"), 0o755)
 	os.Symlink(filepath.Join(h.root, "gone"), filepath.Join(h.root, "skills", "gone"))
-	assertContains(t, line(t, ls(t, h.config), "gone"), "MISSING", filepath.Join(h.root, "gone"))
+	lines, stderr := lsAll(t, h.config, lsOptions{})
+	assertContains(t, line(t, lines, "gone"), "missing")
+	assertContains(t, strings.Join(stderr, "\n"), "error: gone: ", filepath.Join(h.root, "gone"))
 }
 
 func TestLsRunStatus(t *testing.T) {
@@ -197,28 +253,30 @@ func TestLsRunStatus(t *testing.T) {
 	}
 	defer unlock()
 
-	lines := ls(t, h.config)
+	lines, stderr := lsAll(t, h.config, lsOptions{})
 	// lsNow is Monday 28 Sep 12:00, so the next Monday 07:30 is a week away.
 	assertContains(t, line(t, lines, "fresh"), "30 7 * * 1", "2026-10-05 07:30")
-	assertLacks(t, line(t, lines, "fresh"), "manual only")
+	assertContains(t, line(t, lines, "ok"), "manual")
 	if f := strings.Fields(line(t, lines, "fresh")); f[len(f)-2] != "-" || f[len(f)-1] != "-" {
 		t.Errorf("a skill without runs has no status or runs: %q", f)
 	}
-	assertContains(t, line(t, lines, "ok"), " ok ", "2 runs, 0 feedback", "console output", "manual only")
-	assertContains(t, line(t, lines, "undelivered"), "delivery failed")
+	assertContains(t, line(t, lines, "ok"), " ok ", "2 runs, 0 feedback")
+	assertContains(t, line(t, lines, "undelivered"), "undelivered", "1 runs")
 	assertContains(t, line(t, lines, "busy"), "running")
 	assertLacks(t, line(t, lines, "busy"), "interrupted")
-	assertContains(t, line(t, lines, "corrupt"), "unknown", "runs: 20260927-0800")
-	assertContains(t, line(t, lines, "unparsable"), "CONFIG ERROR")
+	assertContains(t, line(t, lines, "corrupt"), "unknown")
+	assertContains(t, line(t, lines, "unparsable"), "config error")
 	assertContains(t, line(t, lines, "stale"), " ok ", "2 runs, 0 feedback")
-	assertContains(t, line(t, lines, "blocked"), "runs: ")
+	assertContains(t, line(t, lines, "blocked"), "error")
+	errs := strings.Join(stderr, "\n")
+	assertContains(t, errs, "error: corrupt: 20260927-0800: run.yaml: ", "error: unparsable: ", "error: blocked: runs: ")
 
 	// The same states, one line per run.
-	lines = lsWith(t, h.config, lsOptions{runs: true})
+	lines, stderr = lsAll(t, h.config, lsOptions{runs: true})
 	for run, want := range map[string]string{
 		"ok 20260927-0800":          "failed no yes",
 		"ok 20260927-0800-2":        "ok no yes",
-		"undelivered 20260927-0800": "ok no yes",
+		"undelivered 20260927-0800": "undelivered no yes",
 		"busy 20260927-0800":        "running no yes",
 		"corrupt 20260927-0800":     "unknown - -",
 		"stale 20260927-0800":       "interrupted no yes",
@@ -228,9 +286,9 @@ func TestLsRunStatus(t *testing.T) {
 			t.Errorf("%s: %q, want %q", run, got, want)
 		}
 	}
-	assertContains(t, line(t, lines, "undelivered"), "delivery failed")
-	assertContains(t, line(t, lines, "corrupt"), "run.yaml: ")
-	assertContains(t, line(t, lines, "blocked"), "runs: ")
+	assertContains(t, line(t, lines, "blocked"), "error")
+	errs = strings.Join(stderr, "\n")
+	assertContains(t, errs, "error: corrupt 20260927-0800: run.yaml: ", "error: blocked: runs: ")
 	for _, l := range lines {
 		if strings.HasPrefix(l, "fresh ") {
 			t.Errorf("a skill without runs has no run lines: %q", l)
@@ -241,7 +299,7 @@ func TestLsRunStatus(t *testing.T) {
 func TestLsInvalidGlobalConfig(t *testing.T) {
 	h := newHome(t, "llm: {model: m}\n")
 	var out strings.Builder
-	err := cmdLs(h.config, &out, lsNow, lsOptions{})
+	err := cmdLs(h.config, &out, io.Discard, lsNow, lsOptions{})
 	if err == nil || !strings.Contains(err.Error(), "base_url") {
 		t.Errorf("err = %v, want a base_url error", err)
 	}
@@ -305,7 +363,9 @@ func TestLsMatrix(t *testing.T) {
 	lines = lsWith(t, h.config, lsOptions{runs: true, matrix: true})
 	assertContains(t, line(t, lines, "funny  20260927-1100"), "P - R 0.00 (TP 0 FP 0 FN 1 TN 2)")
 	assertContains(t, line(t, lines, "funny  20260927-1300"), "P - R - (TP 0 FP 0 FN 0 TN 0) unseen 1")
-	assertContains(t, line(t, lines, "funny  20260927-0900"), " - ")
+	if l := line(t, lines, "funny  20260927-0900"); !strings.HasSuffix(l, " -") {
+		t.Errorf("a run without Items has no matrix: %q", l)
+	}
 }
 
 // runLine returns STATUS FEEDBACK SEEN of a run in ls --runs, e.g. "ok yes no".

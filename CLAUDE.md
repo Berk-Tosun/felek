@@ -53,7 +53,7 @@ Scripts first, then exactly one LLM call; no tools, no agent loop (ADR 0002). On
 
 ## Sandbox
 
-bwrap on Linux. Required by default; global `sandbox: false` opts out and is recorded in `run.yaml` and flagged by `felek ls`.
+bwrap on Linux. Required by default; global `sandbox: false` opts out and is recorded in `run.yaml`; `serve` and `run` warn on start, `felek ls` per skill with scripts.
 
 Inside: skill dir read-only, private `/tmp`, read-only system dirs, no `$HOME`, network off unless the skill sets `scripts.network: true`. Env vars listed in the skill's `scripts.env` are passed to scripts and their values redacted from `run.log`, `output.md` and delivered messages.
 
@@ -72,10 +72,10 @@ One Channel per skill, never shared. In Telegram: a forum topic in a private gro
 Daemon. Fires schedules, polls the messenger and appends feedback to `feedback.md`. Keeps no config in memory: each tick and each message re-reads it from disk, so edits apply within the minute and never trigger a run.
 
 #### felek ls
-Stateless. Lists added skills, schedule, next run, last run status, a summary of `felek/runs/` (`12 runs, 3 feedback, 2 unseen`: runs with a `feedback.md`, silent runs without one), config errors, sandbox warnings, and added skills whose folder is gone. `--runs` lists each run instead: status, Feedback (a non-empty `feedback.md`) and seen (sent, or got Feedback). `--cm` adds the confusion matrix of filter skills, per skill or per run (precision, recall, TP/FP/FN/TN, unseen).
+Stateless. Lists added skills, schedule (or `manual`), next run, status and a summary of `felek/runs/` (`12 runs, 3 feedback, 2 unseen`: runs with a `feedback.md`, silent runs without one). STATUS is the last run's, or `undelivered`, `config error`, `error` (runs unreadable), `missing` (folder gone). Below the table, on stderr: `error:` lines with the details, then a `warning:` per unsandboxed skill. `--runs` lists each run instead: status, Feedback (a non-empty `feedback.md`) and seen (sent, or got Feedback). `--cm` shows the confusion matrix of filter skills, per skill or per run (precision, recall, TP/FP/FN/TN, unseen). `--path` shows each skill's folder (`~` for the home directory).
 
 #### felek add \<path>
-Adds the skill folder at path: a symlink in `skills/`. `serve` schedules it and collects its feedback. Adding it again is a no-op. Prints the schedule and next run, or `manual only`.
+Adds the skill folder at path: a symlink in `skills/`. `serve` schedules it and collects its feedback. Adding it again is a no-op. Prints the schedule and next run, or `manual`.
 
 #### felek remove \<skill>
 Removes the symlink. The skill's folder, `felek/` included, is untouched.

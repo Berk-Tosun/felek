@@ -300,7 +300,7 @@ func TestNew(t *testing.T) {
 	if _, err := New(cfg, log, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(logs.String(), "sandbox disabled") {
+	if !strings.Contains(logs.String(), "not sandboxed (sandbox: false)") {
 		t.Errorf("sandbox: false not warned:\n%s", logs.String())
 	}
 }

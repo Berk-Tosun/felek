@@ -31,7 +31,8 @@ Commands:
   serve            start the daemon: runs added skills, collects feedback
   ls [flags]       list skills: schedule, next run, status, runs, errors
     --runs         one line per run: status, feedback, seen
-    --cm           add confusion matrix of filter skills: precision, recall
+    --cm           show confusion matrix of filter skills: precision, recall
+    --path         show each skill's folder
   add <path>       add the skill folder at path for felek serve
   remove <skill>   remove an added skill; its folder is untouched
   run <path>       run the skill folder at path now, like a scheduled run
@@ -78,6 +79,7 @@ func cli(args []string, stdout, stderr io.Writer) int {
 		lsFlags.SetOutput(io.Discard)
 		lsFlags.BoolVar(&opts.matrix, "cm", false, "")
 		lsFlags.BoolVar(&opts.runs, "runs", false, "")
+		lsFlags.BoolVar(&opts.path, "path", false, "")
 		perr := lsFlags.Parse(rest)
 		if errors.Is(perr, flag.ErrHelp) {
 			fs.Usage()
@@ -99,7 +101,7 @@ func cli(args []string, stdout, stderr io.Writer) int {
 			fs.Usage()
 			return 2
 		}
-		err = cmdLs(path, stdout, time.Now(), opts)
+		err = cmdLs(path, stdout, stderr, time.Now(), opts)
 	case cmd == "add" && len(rest) == 1:
 		err = cmdAdd(path, rest[0], stdout, time.Now())
 	case cmd == "remove" && len(rest) == 1:
@@ -148,7 +150,7 @@ func cmdServe(configPath string, stdout, stderr io.Writer) error {
 	return srv.Serve(ctx)
 }
 
-// cmdAdd links the skill and says when it will run: its schedule and next run, or manual only.
+// cmdAdd links the skill and says when it will run: its schedule and next run, or manual.
 func cmdAdd(configPath, skillPath string, stdout io.Writer, now time.Time) error {
 	g, err := config.Load(configPath)
 	if err != nil {
@@ -162,7 +164,7 @@ func cmdAdd(configPath, skillPath string, stdout io.Writer, now time.Time) error
 	if cfg, err := g.LoadSkill(s.Dir); err != nil {
 		fmt.Fprintln(stdout, "warning:", err)
 	} else if cfg.Schedule == "" {
-		when = " (manual only)"
+		when = " (manual)"
 	} else if sched, err := config.ParseSchedule(cfg.Schedule); err == nil {
 		when = fmt.Sprintf(" (%s, next %s)", cfg.Schedule, sched.Next(now).Format("2006-01-02 15:04"))
 	}
@@ -185,9 +187,13 @@ func cmdRun(configPath, skillPath string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	r, _, err := runner.New(g, stdout, slog.New(slog.NewTextHandler(stderr, nil)))
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	r, _, err := runner.New(g, stdout, log)
 	if err != nil {
 		return err
+	}
+	if !g.Sandbox {
+		log.Warn("not sandboxed (sandbox: false)")
 	}
 	s, err := skill.Open(skillPath)
 	if err != nil {
