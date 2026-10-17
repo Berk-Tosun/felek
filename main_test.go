@@ -25,6 +25,21 @@ func TestCLIUsage(t *testing.T) {
 		{[]string{}, 2, "Usage:"},
 		{[]string{"--config", cfg, "run"}, 2, "Usage:"},
 		{[]string{"--config", cfg, "bogus"}, 2, "Usage:"},
+		{[]string{"--config", cfg, "ls", "--bogus"}, 2, "felek: ls: flag provided but not defined: -bogus"},
+		{[]string{"--config", cfg, "ls", "--bogus"}, 2, "Usage:"},
+		{[]string{"--config", cfg, "ls", "-h"}, 0, "--runs"},
+		{[]string{"--config", cfg, "ls", "--help"}, 0, "--cm"},
+		{[]string{"--config", cfg, "ls", "--cm"}, 0, "MATRIX"},
+		{[]string{"--config", cfg, "ls", "--runs", "--cm"}, 0, "SEEN"},
+		{[]string{"--config", cfg, "ls", "extra"}, 2, `felek: ls: unexpected argument "extra"`},
+		{[]string{"ls", "--config", cfg}, 2, "--config goes before the command"},
+		{[]string{"ls", "--config=" + cfg}, 2, "--config goes before the command"},
+		{[]string{"--config", cfg, "serve", "extra"}, 2, "Usage:"},
+		{[]string{"--config", filepath.Join(t.TempDir(), "missing.yaml"), "serve"}, 1, "no such file"},
+		{[]string{"--config", cfg, "add"}, 2, "Usage:"},
+		{[]string{"--config", cfg, "add", "a", "b"}, 2, "Usage:"},
+		{[]string{"--config", cfg, "remove"}, 2, "Usage:"},
+		{[]string{"--config"}, 2, "flag needs an argument"},
 		{[]string{"--config", cfg, "run", "nope"}, 1, "no SKILL.md"},
 		{[]string{"--config", cfg, "add", t.TempDir()}, 1, "no SKILL.md"},
 		{[]string{"--config", cfg, "remove", "nope"}, 1, "no skill named"},
@@ -39,6 +54,25 @@ func TestCLIUsage(t *testing.T) {
 		if code != tc.code || !strings.Contains(stderr.String()+stdout.String(), tc.want) {
 			t.Errorf("cli(%v) = %d, %q; want %d containing %q", tc.args, code, stderr.String(), tc.code, tc.want)
 		}
+	}
+}
+
+func TestCLIDefaultConfig(t *testing.T) {
+	xdg := t.TempDir()
+	writeFile(t, filepath.Join(xdg, "felek", "config.yaml"), globalConfig)
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	code, stdout, stderr := cliRun(t, "ls")
+	if code != 0 || !strings.Contains(stdout, "no skills added") {
+		t.Errorf("ls with $XDG_CONFIG_HOME/felek/config.yaml: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if _, err := os.Lstat(filepath.Join(xdg, "felek", "skills")); err == nil {
+		t.Error("ls must not create the skills folder")
+	}
+
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+	if code, _, stderr := cliRun(t, "ls"); code != 1 || !strings.Contains(stderr, "felek:") {
+		t.Errorf("no config dir: exit %d, stderr %q", code, stderr)
 	}
 }
 
@@ -195,7 +229,7 @@ func TestCLIAddRemove(t *testing.T) {
 	s := h.skill("news", "output: console\nschedule: \"0 7 * * *\"\n")
 
 	code, stdout, stderr := cliRun(t, "--config", h.config, "add", s.Dir)
-	if code != 0 || stdout != "added news: "+s.Dir+"\n" {
+	if code != 0 || !strings.HasPrefix(stdout, "added news: "+s.Dir+" (0 7 * * *, next ") {
 		t.Fatalf("add: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 	if code, _, _ := cliRun(t, "--config", h.config, "add", s.Dir); code != 0 {
@@ -216,6 +250,12 @@ func TestCLIAddRemove(t *testing.T) {
 		t.Errorf("add broken: exit %d", code)
 	}
 	assertContains(t, stdout, "warning:", `schedule "never"`, "added broken")
+	assertLacks(t, stdout, "manual only", "next")
+
+	manual := h.skill("manual", "output: console\n")
+	if _, stdout, _ = cliRun(t, "--config", h.config, "add", manual.Dir); stdout != "added manual: "+manual.Dir+" (manual only)\n" {
+		t.Errorf("add manual: stdout %q", stdout)
+	}
 
 	if code, _, _ := cliRun(t, "--config", h.config, "remove", "news"); code != 0 {
 		t.Errorf("remove: exit %d", code)

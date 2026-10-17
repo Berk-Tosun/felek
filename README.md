@@ -121,11 +121,13 @@ Usage:
   felek [--config <path>] <command>
 
 Commands:
-  serve          run schedules, collect feedback
-  ls             list skills, schedule, next run, last status, config errors
-  add <path>     add the skill folder at path: serve schedules it, collects its feedback
-  remove <skill> remove an added skill; its folder is untouched
-  run <path>     run the skill folder at path now, delivered like a scheduled run
+  serve            start the daemon: runs added skills, collects feedback
+  ls [flags]       list skills: schedule, next run, status, runs, errors
+    --runs         one line per run: status, feedback, seen
+    --cm           add confusion matrix of filter skills: precision, recall
+  add <path>       add the skill folder at path for felek serve
+  remove <skill>   remove an added skill; its folder is untouched
+  run <path>       run the skill folder at path now, like a scheduled run
 
 Flags:
   --config <path>  global config (default ~/.config/felek/config.yaml)
@@ -146,13 +148,13 @@ llm:                               # any OpenAI-compatible Chat Completions API
   model: anthropic/claude-sonnet-5
   api_key_env: OPENROUTER_API_KEY  # name of the env var holding the key, never the key itself
 
-telegram:                          # optional; needed by skills with output: telegram (the default)
+telegram:                          # optional; needed by skills with output: telegram
   token_env: TELEGRAM_BOT_TOKEN    # name of the env var holding the bot token
   chat_id: -1001234567890          # a private group with Topics enabled
 
-sandbox: true                      # default; `false` runs scripts unsandboxed, recorded in run.yaml and flagged by `felek ls`
+sandbox: true                      # default; `false` runs scripts unsandboxed
 
-defaults:                          # any per-skill setting below; a skill's own config wins
+defaults:                          # any per-skill setting; a skill's own config wins
   scripts:
     network: true
 ```
@@ -180,7 +182,7 @@ Each setting replaces the default as a whole, also inside `scripts:` (`run: []` 
 
 Descriping the skill in SKILL.md is rarely enough. It often needs to be supplemented by some custom scripts.
 
-A felek run first executes the scripts, then makes the single LLM call. The answer is delivered.
+A felek run first executes the scripts, the script outputs are appended. Afterwards, felek makes the single LLM call with the SKILL.md and the combined outputs. The LLM reply is outputted to user.
 
 Scripts must be reliable. A non-zero exit, a timeout or too much stdout (`max_output_kb`) fails the run before the LLM call. You get:
 
@@ -207,7 +209,7 @@ Friday, Paris
 > #2 Celine Dion · pop
 ```
 
-So you can correct both kinds of mistakes. Reply `-1` (should not be here) or `+2` (should be), optionally with a note: `+2, she covers AC/DC now`. Items you don't mention count as correct, and `felek ls` shows precision and recall over the runs in `felek/runs/`. A `quiet` run that sent nothing is the exception: you never saw its items, so the ones you don't label count as unreviewed.
+So you can correct both kinds of mistakes. Reply `-1` (should not be here) or `+2` (should be), optionally with a note: `+2, she covers AC/DC now`. Items you don't mention count as correct, and `felek ls --cm` shows precision and recall over the runs in `felek/runs/`. A `quiet` run that sent nothing and got no feedback is the exception: you never saw its items, so they count as unseen.
 
 ## The Project Name - felek
 

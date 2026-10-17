@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,11 +28,13 @@ Usage:
   felek [--config <path>] <command>
 
 Commands:
-  serve          run schedules, collect feedback
-  ls             list skills, schedule, next run, last status, config errors
-  add <path>     add the skill folder at path: serve schedules it, collects its feedback
-  remove <skill> remove an added skill; its folder is untouched
-  run <path>     run the skill folder at path now, delivered like a scheduled run
+  serve            start the daemon: runs added skills, collects feedback
+  ls [flags]       list skills: schedule, next run, status, runs, errors
+    --runs         one line per run: status, feedback, seen
+    --cm           add confusion matrix of filter skills: precision, recall
+  add <path>       add the skill folder at path for felek serve
+  remove <skill>   remove an added skill; its folder is untouched
+  run <path>       run the skill folder at path now, like a scheduled run
 
 Flags:
   --config <path>  global config (default ~/.config/felek/config.yaml)
@@ -69,10 +72,36 @@ func cli(args []string, stdout, stderr io.Writer) int {
 	switch {
 	case cmd == "serve" && len(rest) == 0:
 		err = cmdServe(path, stdout, stderr)
-	case cmd == "ls" && len(rest) == 0:
-		err = cmdLs(path, stdout, time.Now())
+	case cmd == "ls":
+		var opts lsOptions
+		lsFlags := flag.NewFlagSet("ls", flag.ContinueOnError)
+		lsFlags.SetOutput(io.Discard)
+		lsFlags.BoolVar(&opts.matrix, "cm", false, "")
+		lsFlags.BoolVar(&opts.runs, "runs", false, "")
+		perr := lsFlags.Parse(rest)
+		if errors.Is(perr, flag.ErrHelp) {
+			fs.Usage()
+			return 0
+		}
+		if perr != nil { // a global flag after the command is the likely mistake
+			for _, a := range rest {
+				name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
+				if strings.HasPrefix(a, "-") && fs.Lookup(name) != nil {
+					perr = fmt.Errorf("--%s goes before the command: felek --%s ... ls", name, name)
+					break
+				}
+			}
+		} else if lsFlags.NArg() > 0 {
+			perr = fmt.Errorf("unexpected argument %q", lsFlags.Arg(0))
+		}
+		if perr != nil {
+			fmt.Fprintln(stderr, "felek: ls:", perr)
+			fs.Usage()
+			return 2
+		}
+		err = cmdLs(path, stdout, time.Now(), opts)
 	case cmd == "add" && len(rest) == 1:
-		err = cmdAdd(path, rest[0], stdout)
+		err = cmdAdd(path, rest[0], stdout, time.Now())
 	case cmd == "remove" && len(rest) == 1:
 		err = cmdRemove(path, rest[0])
 	case cmd == "run" && len(rest) == 1:
@@ -119,7 +148,8 @@ func cmdServe(configPath string, stdout, stderr io.Writer) error {
 	return srv.Serve(ctx)
 }
 
-func cmdAdd(configPath, skillPath string, stdout io.Writer) error {
+// cmdAdd links the skill and says when it will run: its schedule and next run, or manual only.
+func cmdAdd(configPath, skillPath string, stdout io.Writer, now time.Time) error {
 	g, err := config.Load(configPath)
 	if err != nil {
 		return err
@@ -128,10 +158,15 @@ func cmdAdd(configPath, skillPath string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if _, err := g.LoadSkill(s.Dir); err != nil {
+	when := ""
+	if cfg, err := g.LoadSkill(s.Dir); err != nil {
 		fmt.Fprintln(stdout, "warning:", err)
+	} else if cfg.Schedule == "" {
+		when = " (manual only)"
+	} else if sched, err := config.ParseSchedule(cfg.Schedule); err == nil {
+		when = fmt.Sprintf(" (%s, next %s)", cfg.Schedule, sched.Next(now).Format("2006-01-02 15:04"))
 	}
-	fmt.Fprintf(stdout, "added %s: %s\n", s.Name, s.Dir)
+	fmt.Fprintf(stdout, "added %s: %s%s\n", s.Name, s.Dir, when)
 	return nil
 }
 
