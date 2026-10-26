@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -302,6 +304,28 @@ func TestNew(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "not sandboxed (sandbox: false)") {
 		t.Errorf("sandbox: false not warned:\n%s", logs.String())
+	}
+}
+
+func TestNewOnlyOnce(t *testing.T) {
+	srv, root, _, _ := daemon(t)
+	cfg := filepath.Join(root, "config.yaml")
+	pidFile := filepath.Join(root, "serve.pid")
+	if b, _ := os.ReadFile(pidFile); strings.TrimSpace(string(b)) != strconv.Itoa(os.Getpid()) {
+		t.Errorf("serve.pid = %q, want %d", b, os.Getpid())
+	}
+	_, err := New(cfg, slog.New(slog.DiscardHandler), nil)
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("serve is already running (pid %d", os.Getpid())) {
+		t.Errorf("second New: err = %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := srv.Serve(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(cfg, slog.New(slog.DiscardHandler), nil); err != nil {
+		t.Errorf("New after the first serve stopped: %v", err)
 	}
 }
 

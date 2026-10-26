@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Berk-Tosun/felek/internal/lockfile"
 	"github.com/Berk-Tosun/felek/internal/skill"
 )
 
@@ -148,7 +149,7 @@ func assertLacks(t *testing.T, s string, unwanted ...string) {
 
 func TestLs(t *testing.T) {
 	lines, stderr := lsAll(t, fixture(t, "sandbox: false"), lsOptions{})
-	if len(lines) != 5 || len(stderr) != 3 {
+	if len(lines) != 5 || len(stderr) != 4 {
 		t.Fatalf("unexpected output:\n%s\nstderr:\n%s", strings.Join(lines, "\n"), strings.Join(stderr, "\n"))
 	}
 	assertContains(t, lines[0], "SKILL", "SCHEDULE", "NEXT", "STATUS", "RUNS")
@@ -165,6 +166,9 @@ func TestLs(t *testing.T) {
 	assertContains(t, stderr[1], "error: gone: no SKILL.md in ")
 	if stderr[2] != "warning: concerts: not sandboxed (sandbox: false)" {
 		t.Errorf("stderr[2] = %q", stderr[2])
+	}
+	if stderr[3] != "warning: felek serve is not running: scheduled skills won't run" {
+		t.Errorf("stderr[3] = %q", stderr[3])
 	}
 }
 
@@ -194,7 +198,9 @@ func TestLsPath(t *testing.T) {
 }
 
 func TestLsRunsWarns(t *testing.T) {
-	_, stderr := lsAll(t, fixture(t, "sandbox: false"), lsOptions{runs: true})
+	cfg := fixture(t, "sandbox: false")
+	serving(t, cfg)
+	_, stderr := lsAll(t, cfg, lsOptions{runs: true})
 	if len(stderr) != 1 || stderr[0] != "warning: concerts: not sandboxed (sandbox: false)" {
 		t.Errorf("stderr = %q", stderr)
 	}
@@ -202,8 +208,52 @@ func TestLsRunsWarns(t *testing.T) {
 
 func TestLsSandboxed(t *testing.T) {
 	for _, opts := range []lsOptions{{}, {runs: true}} {
-		_, stderr := lsAll(t, fixture(t, ""), opts)
+		cfg := fixture(t, "")
+		serving(t, cfg)
+		_, stderr := lsAll(t, cfg, opts)
 		assertLacks(t, strings.Join(stderr, "\n"), "warning")
+	}
+}
+
+// serving holds cfg's serve.pid, as a running felek serve does, until the test ends.
+func serving(t *testing.T, cfg string) {
+	t.Helper()
+	f, err := lockfile.Lock(filepath.Join(filepath.Dir(cfg), "serve.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+}
+
+func TestLsServeWarning(t *testing.T) {
+	const warning = "felek serve is not running"
+	cfg := fixture(t, "")
+	for _, opts := range []lsOptions{{}, {runs: true}} {
+		_, stderr := lsAll(t, cfg, opts)
+		assertContains(t, strings.Join(stderr, "\n"), "warning: "+warning)
+	}
+	serving(t, cfg)
+	_, stderr := lsAll(t, cfg, lsOptions{})
+	assertLacks(t, strings.Join(stderr, "\n"), warning)
+
+	h := newHome(t, globalConfig) // only manual skills: nothing for serve to fire
+	h.add(h.skill("manual", ""))
+	_, stderr = lsAll(t, h.config, lsOptions{})
+	assertLacks(t, strings.Join(stderr, "\n"), warning)
+}
+
+func TestLsWritesNothing(t *testing.T) {
+	h := newHome(t, globalConfig)
+	s := h.skill("plain", "") // no felek/ folder yet
+	os.RemoveAll(filepath.Join(s.Dir, "felek"))
+	h.add(s)
+	lsAll(t, h.config, lsOptions{})
+	lsAll(t, h.config, lsOptions{runs: true})
+	if _, err := os.Stat(filepath.Join(s.Dir, "felek")); !os.IsNotExist(err) {
+		t.Errorf("ls created felek/: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(h.config), "serve.pid")); !os.IsNotExist(err) {
+		t.Errorf("ls created serve.pid: %v", err)
 	}
 }
 
