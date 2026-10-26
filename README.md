@@ -98,12 +98,14 @@ A skill is just a folder. felek keeps everything it owns in a `felek/` subfolder
 
 ```
 ~/.config/felek/config.yaml      # llm, telegram (optional), sandbox, defaults
+~/.config/felek/serve.pid        # managed by felek serve: its pid; one serve per config
 
 ~/anywhere/track-concerts/
   SKILL.md  scraper.py  ...      # the portable skill, any helper files
   felek/                         # felek's part, removable
     config.yaml                  # schedule, scripts, type, context, quiet, output
     channel.yaml                 # managed by felek: Topic id
+    run.lock                     # locked while a run is in progress
     runs/20261118-0800/
       output.md                  # exactly what was delivered
       feedback.md                # your replies

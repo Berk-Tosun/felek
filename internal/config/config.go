@@ -39,6 +39,7 @@ const DefaultTimeoutSeconds = 120
 // Global is ~/.config/felek/config.yaml.
 type Global struct {
 	SkillsDir string   `yaml:"-"` // <config dir>/skills: one symlink per added skill, managed by felek
+	ServePID  string   `yaml:"-"` // <config dir>/serve.pid: the pid of felek serve, locked while it runs
 	LLM       LLM      `yaml:"llm"`
 	Telegram  Telegram `yaml:"telegram"` // optional; required by skills with output: telegram
 	Sandbox   bool     `yaml:"sandbox"`  // true unless explicitly opted out
@@ -101,6 +102,7 @@ func Load(path string) (*Global, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	g.SkillsDir = filepath.Join(filepath.Dir(path), "skills")
+	g.ServePID = filepath.Join(filepath.Dir(path), "serve.pid")
 	return &g, nil
 }
 

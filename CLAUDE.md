@@ -17,12 +17,14 @@ Not in alpha:
 ```
 ~/.config/felek/config.yaml      # llm, then optional: telegram, sandbox, defaults
 ~/.config/felek/skills/<skill>   # symlink to an added skill's folder, written by felek add/remove
+~/.config/felek/serve.pid        # written by felek serve: its pid, locked while it runs
 <anywhere>/<skill>/
   SKILL.md                       # the skill: instructions being refined
   ...                            # any helper files/scripts, any language
   felek/                         # everything felek owns; delete it and the skill is plain again
     config.yaml                  # schedule, scripts (run, max_output_kb, timeout_seconds, network, env), type, context, quiet, output, patch
     channel.yaml                 # written by felek: Telegram topic id
+    run.lock                     # locked while a run is in progress
     runs/<YYYYMMDD-HHMM>/
       output.md                  # exactly what was delivered (or would have been, for a silent run)
       feedback.md                # user replies, appended with timestamps
@@ -69,10 +71,10 @@ One Channel per skill, never shared. In Telegram: a forum topic in a private gro
 ## CLI
 
 #### felek serve
-Daemon. Fires schedules, polls the messenger and appends feedback to `feedback.md`. Keeps no config in memory: each tick and each message re-reads it from disk, so edits apply within the minute and never trigger a run.
+Daemon. Fires schedules, polls the messenger and appends feedback to `feedback.md`. Keeps no config in memory: each tick and each message re-reads it from disk, so edits apply within the minute and never trigger a run. One per config: it holds a flock on `serve.pid` (pid inside), so a second `serve` fails with the first one's pid; the kernel drops the lock on exit or crash, so the file is never stale. A run holds `felek/run.lock` the same way.
 
 #### felek ls
-Stateless. Lists added skills, schedule (or `manual`), next run, status and a summary of `felek/runs/` (`12 runs, 3 feedback, 2 unseen`: runs with a `feedback.md`, silent runs without one). STATUS is the last run's, or `undelivered`, `config error`, `error` (runs unreadable), `missing` (folder gone). Below the table, on stderr: `error:` lines with the details, then a `warning:` per unsandboxed skill. `--runs` lists each run instead: status, Feedback (a non-empty `feedback.md`) and seen (sent, or got Feedback). `--cm` shows the confusion matrix of filter skills, per skill or per run (precision, recall, TP/FP/FN/TN, unseen). `--path` shows each skill's folder (`~` for the home directory).
+Stateless. Lists added skills, schedule (or `manual`), next run, status and a summary of `felek/runs/` (`12 runs, 3 feedback, 2 unseen`: runs with a `feedback.md`, silent runs without one). STATUS is the last run's, or `undelivered`, `config error`, `error` (runs unreadable), `missing` (folder gone). Below the table, on stderr: `error:` lines with the details, then a `warning:` per unsandboxed skill, and one when a skill has a schedule but no `serve` holds `serve.pid`. Writes nothing. `--runs` lists each run instead: status, Feedback (a non-empty `feedback.md`) and seen (sent, or got Feedback). `--cm` shows the confusion matrix of filter skills, per skill or per run (precision, recall, TP/FP/FN/TN, unseen). `--path` shows each skill's folder (`~` for the home directory).
 
 #### felek add \<path>
 Adds the skill folder at path: a symlink in `skills/`. `serve` schedules it and collects its feedback. Adding it again is a no-op. Prints the schedule and next run, or `manual`.

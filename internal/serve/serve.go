@@ -6,14 +6,18 @@ package serve
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/robfig/cron/v3"
 
 	"github.com/Berk-Tosun/felek/internal/config"
+	"github.com/Berk-Tosun/felek/internal/lockfile"
 	"github.com/Berk-Tosun/felek/internal/runner"
 	"github.com/Berk-Tosun/felek/internal/skill"
 	"github.com/Berk-Tosun/felek/internal/telegram"
@@ -29,18 +33,45 @@ type Server struct {
 	console    io.Writer // where output: console skills are delivered
 	runs       sync.WaitGroup
 	errs       map[string]string // last logged config error per source, so each is logged once
+	pid        *os.File          // serve.pid, locked so only one serve runs per config
 }
 
-// New checks the config once, so `felek serve` fails fast on an invalid global config.
+// New checks the config once, so `felek serve` fails fast on an invalid global config, and takes
+// serve.pid, so a second serve for the same config fails instead of running beside the first.
 func New(configPath string, log *slog.Logger, console io.Writer) (*Server, error) {
 	g, _, _, err := load(configPath, console, log)
+	if err != nil {
+		return nil, err
+	}
+	pid, err := lockPID(g.ServePID)
 	if err != nil {
 		return nil, err
 	}
 	if !g.Sandbox {
 		log.Warn("not sandboxed (sandbox: false)")
 	}
-	return &Server{configPath: configPath, log: log, console: console, errs: map[string]string{}}, nil
+	return &Server{configPath: configPath, log: log, console: console, errs: map[string]string{}, pid: pid}, nil
+}
+
+// lockPID locks path and writes this process's pid into it.
+func lockPID(path string) (*os.File, error) {
+	f, err := lockfile.Lock(path)
+	if errors.Is(err, lockfile.ErrHeld) {
+		other, _ := os.ReadFile(path)
+		return nil, fmt.Errorf("serve is already running (pid %s, see %s)", strings.TrimSpace(string(other)), path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Truncate(0); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if _, err := fmt.Fprintln(f, os.Getpid()); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 func load(configPath string, console io.Writer, log *slog.Logger) (*config.Global, *runner.Runner, *telegram.Bot, error) {
@@ -60,7 +91,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	s.log.Info("felek serve started")
 	wg.Wait()
 	s.runs.Wait()
-	return nil
+	return s.pid.Close()
 }
 
 func (s *Server) schedule(ctx context.Context) {

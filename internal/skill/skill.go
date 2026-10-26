@@ -9,10 +9,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/Berk-Tosun/felek/internal/lockfile"
 )
 
 // ErrBusy is returned by Lock when another run of the skill is in progress.
@@ -118,25 +119,30 @@ func (s Skill) Instructions() (string, error) {
 	return string(b), err
 }
 
-// Lock takes an exclusive, non-blocking lock on the felek/ folder, shared across processes
-// (e.g. `felek run` while `felek serve` is running). No lock file is created.
+// Lock takes the run lock, felek/run.lock, without waiting; it is shared across processes
+// (e.g. `felek run` while `felek serve` is running).
 func (s Skill) Lock() (unlock func(), err error) {
 	if err := os.MkdirAll(s.felekDir(), 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.Open(s.felekDir())
-	if err != nil {
-		return nil, err
+	f, err := lockfile.Lock(s.lockPath())
+	if errors.Is(err, lockfile.ErrHeld) {
+		return nil, ErrBusy
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, ErrBusy
-		}
+	if err != nil {
 		return nil, err
 	}
 	return func() { f.Close() }, nil
 }
+
+// Running reports whether a run holds the lock right now; an unreadable lock counts as not.
+// It writes nothing.
+func (s Skill) Running() bool {
+	held, _ := lockfile.Held(s.lockPath())
+	return held
+}
+
+func (s Skill) lockPath() string { return filepath.Join(s.felekDir(), "run.lock") }
 
 // Channel is felek/channel.yaml, written by felek.
 type Channel struct {

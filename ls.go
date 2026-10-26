@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/Berk-Tosun/felek/internal/config"
 	"github.com/Berk-Tosun/felek/internal/filter"
+	"github.com/Berk-Tosun/felek/internal/lockfile"
 	"github.com/Berk-Tosun/felek/internal/skill"
 )
 
@@ -63,6 +63,9 @@ func cmdLs(configPath string, w, stderr io.Writer, now time.Time, opts lsOptions
 	}
 	if err := tw.Flush(); err != nil {
 		return err
+	}
+	if w := serveWarning(g, skills); w != "" {
+		warns = append(warns, w)
 	}
 	if len(errs)+len(warns) > 0 {
 		fmt.Fprintln(stderr)
@@ -233,7 +236,7 @@ func readRuns(s skill.Skill) ([]runInfo, error) {
 			continue
 		}
 		info.status = rec.Status
-		if rec.Status == skill.StatusRunning && (i < len(runs)-1 || !running(s)) {
+		if rec.Status == skill.StatusRunning && (i < len(runs)-1 || !s.Running()) {
 			info.status = "interrupted"
 		}
 		if rec.DeliveryError != "" {
@@ -292,14 +295,17 @@ func (h history) String() string {
 	return s
 }
 
-// running reports whether a run holds the skill's lock right now.
-func running(s skill.Skill) bool {
-	unlock, err := s.Lock()
-	if err != nil {
-		return errors.Is(err, skill.ErrBusy)
+// serveWarning says when skills have a schedule but no felek serve is running to fire it.
+func serveWarning(g *config.Global, skills []skill.Skill) string {
+	if held, _ := lockfile.Held(g.ServePID); held {
+		return ""
 	}
-	unlock()
-	return false
+	for _, s := range skills {
+		if cfg, err := g.LoadSkill(s.Dir); err == nil && cfg.Schedule != "" {
+			return "felek serve is not running: scheduled skills won't run"
+		}
+	}
+	return ""
 }
 
 // skillErr is oneLine with paths inside the skill's folder made relative to it.
