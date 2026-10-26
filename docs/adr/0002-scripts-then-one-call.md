@@ -11,4 +11,5 @@ A Run no longer gives the model tools. felek runs the Skill's declared scripts i
 - No Budget: one call per Run, prompt bounded by `scripts.max_output_kb` per script (default 128 KB).
 - A failing script (non-zero exit, timeout, too much output) fails the Run before the LLM is called.
 - A Skill that needs past Runs reads `felek/runs/` from its own script.
+- A SKILL.md may still tell an agent to run its scripts, so the same Skill works in an agent harness. The prompt says the commands in `<script-output>` were already run and to use their output instead.
 - Open-ended tasks that need exploration are out of scope; they belong in an agent harness.

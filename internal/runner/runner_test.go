@@ -216,7 +216,7 @@ func TestRunInterrupted(t *testing.T) {
 func TestPrompt(t *testing.T) {
 	now := time.Date(2026, 9, 25, 8, 0, 0, 0, time.FixedZone("CEST", 2*3600))
 	got := Prompt("  Do it.\n", []string{"datetime"}, now, []Script{{Command: "python scraper.py", Stdout: "Iron Maiden, Paris\n"}})
-	want := "Do it.\n\n---\nCurrent date and time: Friday, 25 September 2026, 08:00 CEST (UTC+02:00)\n" +
+	want := "Do it.\n\n---\nCurrent date and time: Friday, 25 September 2026, 08:00 CEST (UTC+02:00)\n" + ScriptsLine + "\n" +
 		"<script-output command=\"python scraper.py\">\nIron Maiden, Paris\n</script-output>\n" + FinalLine + "\n"
 	if got != want {
 		t.Errorf("got %q\nwant %q", got, want)
