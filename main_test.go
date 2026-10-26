@@ -21,7 +21,9 @@ func TestCLIUsage(t *testing.T) {
 		want string
 	}{
 		{[]string{"--help"}, 0, "Commands:"},
-		{[]string{"--version"}, 0, "felek "},
+		{[]string{"version"}, 0, "felek "},
+		{[]string{"version", "extra"}, 2, "Usage:"},
+		{[]string{"--version"}, 2, "flag provided but not defined"},
 		{[]string{}, 2, "Usage:"},
 		{[]string{"--config", cfg, "run"}, 2, "Usage:"},
 		{[]string{"--config", cfg, "bogus"}, 2, "Usage:"},

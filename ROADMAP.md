@@ -2,7 +2,7 @@
 
 ## Now
 - [ ] Stabilize core features
-- [ ] bwrap for linux sandboxing
+- [x] bwrap for linux sandboxing
 
 ## Next
 - [ ] Add `felek patch` for streamlined skill improvement (manual and opt-in automatic)

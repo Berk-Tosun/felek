@@ -129,10 +129,10 @@ Commands:
   add <path>       add the skill folder at path for felek serve
   remove <skill>   remove an added skill; its folder is untouched
   run <path>       run the skill folder at path now, like a scheduled run
+  version          print the version
 
 Flags:
   --config <path>  global config (default ~/.config/felek/config.yaml)
-  --version        print the version
 ```
 
 Install: `CGO_ENABLED=0 go install github.com/Berk-Tosun/felek@latest` (Go 1.27+). Linux needs `bwrap` (package `bubblewrap`) for the sandbox.

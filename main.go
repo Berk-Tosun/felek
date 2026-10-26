@@ -36,10 +36,10 @@ Commands:
   add <path>       add the skill folder at path for felek serve
   remove <skill>   remove an added skill; its folder is untouched
   run <path>       run the skill folder at path now, like a scheduled run
+  version          print the version
 
 Flags:
   --config <path>  global config (default ~/.config/felek/config.yaml)
-  --version        print the version
 `
 
 func main() {
@@ -51,14 +51,13 @@ func cli(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, usage) }
 	configPath := fs.String("config", "", "global config path")
-	showVersion := fs.Bool("version", false, "print the version")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
-	if *showVersion {
+	if fs.Arg(0) == "version" && fs.NArg() == 1 { // needs no config
 		fmt.Fprintln(stdout, "felek", version())
 		return 0
 	}
