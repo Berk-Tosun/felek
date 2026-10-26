@@ -32,6 +32,10 @@ const (
 // FinalLine is appended to every prompt.
 const FinalLine = "Your final message is delivered to the user as-is."
 
+// ScriptsLine precedes the scripts' output, so a SKILL.md that tells an agent to run them
+// still reads right.
+const ScriptsLine = "The commands in <script-output> were already run for you; their output follows. You have no tools: where the instructions say to run one of them, use its output instead."
+
 // QuietLine follows FinalLine for a quiet skill without a type.
 const QuietLine = "If there is nothing worth telling the user, reply with an empty message: then nothing is sent."
 
@@ -313,8 +317,8 @@ func lastLine(stderr string) string {
 	return ": " + last
 }
 
-// Prompt is the system prompt: SKILL.md, the declared Context, the scripts' output and the
-// fixed final line.
+// Prompt is the system prompt: SKILL.md, the declared Context, the scripts' output (after
+// ScriptsLine) and the fixed final line.
 func Prompt(instructions string, contexts []string, now time.Time, scripts []Script) string {
 	return prompt(instructions, contexts, now, scripts, FinalLine+"\n")
 }
@@ -334,6 +338,9 @@ func prompt(instructions string, contexts []string, now time.Time, scripts []Scr
 		case "datetime":
 			fmt.Fprintf(&b, "Current date and time: %s\n", now.Format("Monday, 2 January 2006, 15:04 MST (UTC-07:00)"))
 		}
+	}
+	if len(scripts) > 0 {
+		b.WriteString(ScriptsLine + "\n")
 	}
 	for _, sc := range scripts {
 		out := strings.TrimRight(sc.Stdout, "\n")
