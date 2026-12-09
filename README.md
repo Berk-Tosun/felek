@@ -162,6 +162,8 @@ defaults:                          # any per-skill setting; a skill's own config
 
 Telegram setup: create a group, enable Topics, add the bot (from @BotFather) and make it an admin with "Manage Topics". felek creates one topic per skill on first delivery. To find `chat_id`, send a message in the group and open `https://api.telegram.org/bot<token>/getUpdates`.
 
+Replies are collected by `felek serve`. While it is down, Telegram holds them for up to 24 hours; replies older than that when `serve` comes back are lost. `felek ls` warns when `serve` is not running.
+
 ### Per skill: `<skill>/felek/config.yaml`
 
 ```yaml

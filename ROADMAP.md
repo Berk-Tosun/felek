@@ -3,6 +3,7 @@
 ## Now
 - [ ] Stabilize core features
 - [x] bwrap for linux sandboxing
+- [x] telegram
 
 ## Next
 - [ ] Add `felek patch` for streamlined skill improvement (manual and opt-in automatic)
