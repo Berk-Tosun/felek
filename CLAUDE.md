@@ -16,6 +16,7 @@ Not in alpha:
 
 ```
 ~/.config/felek/config.yaml      # llm, then optional: telegram, sandbox, defaults
+~/.config/felek/.env             # optional, written by the user: secrets as NAME=value lines
 ~/.config/felek/skills/<skill>   # symlink to an added skill's folder, written by felek add/remove
 ~/.config/felek/serve.pid        # written by felek serve: its pid, locked while it runs
 <anywhere>/<skill>/
@@ -35,7 +36,7 @@ Not in alpha:
 
 - Global config: `--config` flag, else `~/.config/felek/config.yaml`. The `skills/` folder sits next to it.
 - A skill's name is its folder name; two added skills can't share one.
-- Secrets are env vars only; config refers to them by name (`api_key_env`, `token_env`).
+- Secrets are env vars only; config refers to them by name (`api_key_env`, `token_env`, `scripts.env`). felek's own environment wins; else `.env` next to the config, read with the config on every load (so `serve` sees edits without a restart). `.env` lines: `NAME=value`, `#` comments, optional `export ` and quotes; a bad line fails the load, naming the line, never the value.
 - Per-skill `felek/config.yaml` overrides global `defaults`.
 - Run folder collision within the same minute gets a `-2` suffix.
 

@@ -38,12 +38,14 @@ const DefaultTimeoutSeconds = 120
 
 // Global is ~/.config/felek/config.yaml.
 type Global struct {
-	SkillsDir string   `yaml:"-"` // <config dir>/skills: one symlink per added skill, managed by felek
-	ServePID  string   `yaml:"-"` // <config dir>/serve.pid: the pid of felek serve, locked while it runs
-	LLM       LLM      `yaml:"llm"`
-	Telegram  Telegram `yaml:"telegram"` // optional; required by skills with output: telegram
-	Sandbox   bool     `yaml:"sandbox"`  // true unless explicitly opted out
-	Defaults  Skill    `yaml:"defaults"`
+	SkillsDir string            `yaml:"-"` // <config dir>/skills: one symlink per added skill, managed by felek
+	ServePID  string            `yaml:"-"` // <config dir>/serve.pid: the pid of felek serve, locked while it runs
+	EnvFile   string            `yaml:"-"` // <config dir>/.env: secrets as NAME=value lines, read with the config
+	LLM       LLM               `yaml:"llm"`
+	Telegram  Telegram          `yaml:"telegram"` // optional; required by skills with output: telegram
+	Sandbox   bool              `yaml:"sandbox"`  // true unless explicitly opted out
+	Defaults  Skill             `yaml:"defaults"`
+	env       map[string]string // EnvFile's variables
 }
 
 // LLM points at an OpenAI-compatible Chat Completions endpoint.
@@ -103,7 +105,70 @@ func Load(path string) (*Global, error) {
 	}
 	g.SkillsDir = filepath.Join(filepath.Dir(path), "skills")
 	g.ServePID = filepath.Join(filepath.Dir(path), "serve.pid")
+	g.EnvFile = filepath.Join(filepath.Dir(path), ".env")
+	env, err := readEnvFile(g.EnvFile)
+	if err != nil {
+		return nil, err
+	}
+	g.env = env
 	return &g, nil
+}
+
+// LookupEnv returns the named variable from the environment felek was started in, else from
+// .env. .env is read with the config, so `felek serve` sees an edit on its next tick.
+func (g *Global) LookupEnv(name string) (string, bool) {
+	if v, ok := os.LookupEnv(name); ok {
+		return v, true
+	}
+	v, ok := g.env[name]
+	return v, ok
+}
+
+// Env returns NAME=value for each named variable, failing on any that is unset.
+func (g *Global) Env(names []string) ([]string, error) {
+	var env, missing []string
+	for _, n := range names {
+		v, ok := g.LookupEnv(n)
+		if !ok {
+			missing = append(missing, n)
+			continue
+		}
+		env = append(env, n+"="+v)
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("env not set: %s (add it to %s)", strings.Join(missing, ", "), g.EnvFile)
+	}
+	return env, nil
+}
+
+// readEnvFile parses NAME=value lines. Blank lines and # comments are skipped; an `export `
+// prefix and quotes around the value are allowed. A missing file holds no variables. Errors
+// name the line, never its value.
+func readEnvFile(path string) (map[string]string, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	env := map[string]string{}
+	for i, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		name, value, ok := strings.Cut(strings.TrimPrefix(line, "export "), "=")
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		if !ok || name == "" || strings.ContainsAny(name, " \t") {
+			return nil, fmt.Errorf("%s:%d: want NAME=value", path, i+1)
+		}
+		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+			value = value[1 : len(value)-1]
+		}
+		env[name] = value
+	}
+	return env, nil
 }
 
 func (g *Global) validate() error {

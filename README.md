@@ -5,8 +5,7 @@
 felek is a skill runner that allows you to continuously improve your agentic skills. While using your skills, you refine them until they do exactly what you want. No one can perfectly describe a skill the first time; it requires iterations. felek makes the process easy and straightforward.
 
 LLMs are all about feedback, and the most crucial feedback is from us, humans.
-There are many personal agents available but they all lack
-a streamlined way to incorporate human feedback. Yet, they have feature bloat.
+There are many personal agents available but they all lack a streamlined way to incorporate human feedback, yet they are full of features you do not need.
 
 Agentic systems tend to get stuck in loops and go off track in the absence of human feedback. For simpler tasks, a good output can be more reliably achieved in a single LLM call. The key is a well defined instruction (skill) for the LLM. felek will get you there.
 
@@ -21,6 +20,17 @@ felek is designed to tackle scheduled, async tasks. felek is complementary to ag
 - Sandboxed execution
 - You are in complete control, no hidden operations
 - Opinionated with sensible defaults
+
+## Install
+
+Needs Go 1.27+. `CGO_ENABLED=0` builds a static binary that runs on any Linux.
+
+```sh
+CGO_ENABLED=0 go install github.com/Berk-Tosun/felek@latest
+felek version
+```
+
+On Linux, scripts run sandboxed with bubblewrap: install the `bubblewrap` package (`apt install bubblewrap`, `dnf install bubblewrap`, `pacman -S bubblewrap`). Then set up [the global config](#global-configfelekconfigyaml) and, for delivery to your phone, [Telegram](#telegram-setup). See example in the next section for a walkthrough.
 
 ## Example (Get Started)
 
@@ -38,8 +48,8 @@ track-concerts/
 
 **On my home server**:
 1. Transfer the newly created files to the home server (best to have a computer running 24/7 for scheduled tasks, not necessary)
-2. Install felek
-3. Set up LLM access and Telegram
+2. [Install felek](#install)
+3. Set up [LLM access](#global-configfelekconfigyaml) and [Telegram](#telegram-setup)
 4. Add `track-concerts/felek/config.yaml`:
    ```yaml
    schedule: "0 8 * * *"
@@ -47,7 +57,8 @@ track-concerts/
      run: [python scraper.py]
      network: true
    ```
-5. Run `felek serve`
+5. Add the skill: `felek add track-concerts`
+6. Run `felek serve`
 
 **On my mobile**:
 1. Every day I receive my report in Telegram, in the `track-concerts` topic
@@ -79,7 +90,7 @@ track-concerts/
   felek/
     config.yaml
     channel.yaml
-    runs/    <-- everyone run is recorded in detail
+    runs/    <-- every run is recorded in detail
       20260901-0800/
         output.md
         feedback.md
@@ -90,7 +101,7 @@ track-concerts/
 ```
 I have the complete history of agent runs and my feedback. I can go and inspect these files. Or preferably, simply call Claude Code: "Refine track-concerts skill, see my feedback to the outputs in felek/runs." I will quickly review the modifications... and I have an improved skill now, it will fit me better. As the last step, I delete `felek/runs/`, no need to keep them - any valuable information is integrated into the skill itself.
 
-That is the end of the first iteration loop. I have actively used the skill and simultaneously improved it in an async way. This was a simplified example; felek can do more, see full documentation.
+That is the end of the first iteration loop. I have actively used the skill and simultaneously improved it in an async way. This was a simplified example; felek can do more, keep reading.
 
 ## Layout - felek is modular
 
@@ -98,13 +109,14 @@ A skill is just a folder. felek keeps everything it owns in a `felek/` subfolder
 
 ```
 ~/.config/felek/config.yaml      # llm, telegram (optional), sandbox, defaults
+~/.config/felek/.env             # your secrets: NAME=value lines (optional)
 ~/.config/felek/serve.pid        # managed by felek serve: its pid; one serve per config
 
 ~/anywhere/track-concerts/
   SKILL.md  scraper.py  ...      # the portable skill, any helper files
   felek/                         # felek's part, removable
     config.yaml                  # schedule, scripts, type, context, quiet, output
-    channel.yaml                 # managed by felek: Topic id
+    channel.yaml                 # managed by felek: topic id
     run.lock                     # locked while a run is in progress
     runs/20261118-0800/
       output.md                  # exactly what was delivered
@@ -114,7 +126,8 @@ A skill is just a folder. felek keeps everything it owns in a `felek/` subfolder
       items.yaml                 # filter skills: each item and the model's verdict
 ```
 
-Every file is plain text. No database, no hidden state. Secrets live in environment variables only; configs refer to them by name.
+Every file is plain text. No database, no hidden state.
+
 ## CLI
 ```
 felek - tame your personal assistant for recurring tasks
@@ -137,8 +150,6 @@ Flags:
   --config <path>  global config (default ~/.config/felek/config.yaml)
 ```
 
-Install: `CGO_ENABLED=0 go install github.com/Berk-Tosun/felek@latest` (Go 1.27+). Linux needs `bwrap` (package `bubblewrap`) for the sandbox.
-
 ## Configuration
 
 ### Global: `~/.config/felek/config.yaml`
@@ -160,14 +171,41 @@ defaults:                          # any per-skill setting; a skill's own config
     network: true
 ```
 
-Telegram setup: create a group, enable Topics, add the bot (from @BotFather) and make it an admin with "Manage Topics". felek creates one topic per skill on first delivery. To find `chat_id`, send a message in the group and open `https://api.telegram.org/bot<token>/getUpdates`.
+#### Secrets
 
-Replies are collected by `felek serve`. While it is down, Telegram holds them for up to 24 hours; replies older than that when `serve` comes back are lost. `felek ls` warns when `serve` is not running.
+Keys and tokens never go in `config.yaml`. It only names environment variables (`api_key_env`, `token_env`, and a skill's `scripts.env`); put their values in `~/.config/felek/.env`, next to the config, one per line:
+
+```sh
+OPENROUTER_API_KEY=sk-or-...
+TELEGRAM_BOT_TOKEN=123456:ABC...
+```
+
+```sh
+chmod 600 ~/.config/felek/.env   # readable only by you
+```
+
+Remember to keep this file private.
+
+felek reads it with the config, so `felek serve` picks up a change within a minute, no restart needed. Prefer another way to inject secrets (shell `export`, systemd, Docker, a secrets manager)? That works too: a variable already set in felek's environment wins over `.env`, and the file is optional.
+
+#### Telegram setup
+
+1. **Bot**: message [@BotFather](https://t.me/BotFather), send `/newbot` and copy the token it gives you. Add it to `~/.config/felek/.env` as `TELEGRAM_BOT_TOKEN=...` (see [Secrets](#secrets)).
+2. **Group**: create a private group, open its settings and enable Topics.
+3. **Bot in the group**: add the bot and make it an admin with "Manage Topics".
+4. **`chat_id`**: send any message in the group, then look up the group's id (a negative number, starting with `-100`):
+   ```sh
+   curl -s "https://api.telegram.org/bot<token>/getUpdates" | grep -o '"chat":{"id":-[0-9]*'
+   ```
+5. **Config**: add the `telegram:` section above with that `chat_id`.
+6. **Try it**: `felek run path/to/skill`. On its first delivery, felek creates a topic named after the skill and posts the output there; every skill gets its own topic.
+
+Replies are collected by `felek serve`. While it is down, Telegram holds them for up to 24 hours; replies older than that when `serve` comes back are lost (they stay visible in the chat, so you can copy them into `feedback.md` by hand). `felek ls` warns when `serve` is not running.
 
 ### Per skill: `<skill>/felek/config.yaml`
 
 ```yaml
-schedule: "0 8 * * 5"     # required for felek add/serve. cron, local time: 5 fields, or @daily / @hourly / ...; omit for manual-only
+schedule: "0 8 * * 5"     # when felek serve runs it. cron, local time: 5 fields, or @daily / @hourly / ...; omit for manual-only
 scripts:                  # run before the LLM call, sandboxed
   run:                    # in order, `sh -c` in the skill dir
     - python scraper.py   # stdout goes into the prompt; stderr only into run.log (up to 1 MB)
@@ -183,7 +221,7 @@ output: telegram          # telegram (default): the skill's topic, replies becom
 
 Each setting replaces the default as a whole, also inside `scripts:` (`run: []` means no scripts).
 
-Descriping the skill in SKILL.md is rarely enough. It often needs to be supplemented by some custom scripts.
+Describing the skill in SKILL.md is rarely enough. It often needs to be supplemented by some custom scripts.
 
 A felek run first executes the scripts, the script outputs are appended. Afterwards, felek makes the single LLM call with the SKILL.md and the combined outputs. The LLM reply is outputted to user.
 
@@ -221,9 +259,7 @@ So you can correct both kinds of mistakes. Reply `-1` (should not be here) or `+
 >
 > Fuzuli
 
-In Ottoman and Islamic cosmology, felek refers to the concentric, revolving spheres of the heavens. Because these spheres rotate with absolute mathematical precision, the felek was viewed as the primary machine running the cosmic clock. Every tick of time, every day passed, and every event that occurred was recorded by its revolutions.
-
-Felek is often personified in Turkish folklore and literature as a fickle, sometimes cruel force that controls human luck. However the difficulties laid out by felek are not about senseless suffering; it’s a reminder of the fleeting nature of the world. A popular positive perspective is earning the ultimate maturity and resilience as one overcomes the challenges of felek.
+Felek is often personified in Turkish folklore and literature as a fickle, sometimes cruel force that controls human luck. However, the difficulties laid out by felek are not about senseless suffering; it's a reminder of the fleeting nature of the world. Another positive perspective is earning the ultimate maturity and resilience as one overcomes the challenges of felek. That is why we use this name, felek gets you battle-tested skills.
 
 Western culture mirrors these concepts through the allegorical figures of Lady Fortune and the Wheel of Fortune.
 

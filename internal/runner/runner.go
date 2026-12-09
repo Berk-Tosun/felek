@@ -122,7 +122,7 @@ func (r *Runner) Run(ctx context.Context, s skill.Skill, trigger string) (skill.
 	log = log.With("run", run.Name())
 	log.Info("run started", "trigger", trigger, "dir", run.Dir)
 
-	env, envErr := sandbox.HostEnv(cfg.Scripts.Env)
+	env, envErr := r.Global.Env(cfg.Scripts.Env)
 	redact := redactor(env)
 
 	logFile, err := os.Create(run.LogPath())
@@ -395,9 +395,9 @@ func (rw *redactWriter) Write(p []byte) (int, error) {
 // Outputs go to console; progress goes to log. The bot is nil when no telegram section is
 // configured.
 func New(g *config.Global, console io.Writer, log *slog.Logger) (*Runner, *telegram.Bot, error) {
-	apiKey, ok := os.LookupEnv(g.LLM.APIKeyEnv)
+	apiKey, ok := g.LookupEnv(g.LLM.APIKeyEnv)
 	if !ok {
-		return nil, nil, fmt.Errorf("llm: env %s is not set", g.LLM.APIKeyEnv)
+		return nil, nil, fmt.Errorf("llm: env %s is not set (add it to %s)", g.LLM.APIKeyEnv, g.EnvFile)
 	}
 	r := &Runner{
 		Global:     g,
@@ -408,9 +408,9 @@ func New(g *config.Global, console io.Writer, log *slog.Logger) (*Runner, *teleg
 	if !g.Telegram.Enabled() {
 		return r, nil, nil
 	}
-	token := os.Getenv(g.Telegram.TokenEnv)
+	token, _ := g.LookupEnv(g.Telegram.TokenEnv)
 	if token == "" {
-		return nil, nil, fmt.Errorf("telegram: env %s is not set", g.Telegram.TokenEnv)
+		return nil, nil, fmt.Errorf("telegram: env %s is not set (add it to %s)", g.Telegram.TokenEnv, g.EnvFile)
 	}
 	bot := telegram.NewBot(token)
 	r.Messengers[config.OutputTelegram] = &telegram.Messenger{Bot: bot, ChatID: g.Telegram.ChatID}
