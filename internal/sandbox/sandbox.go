@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -138,21 +137,4 @@ func (c *capped) String() string {
 		s += fmt.Sprintf("\n[output truncated at %d bytes]", c.max)
 	}
 	return s
-}
-
-// HostEnv returns KEY=VALUE for each named variable, failing on any that is unset.
-func HostEnv(names []string) ([]string, error) {
-	var env, missing []string
-	for _, n := range names {
-		v, ok := os.LookupEnv(n)
-		if !ok {
-			missing = append(missing, n)
-			continue
-		}
-		env = append(env, n+"="+v)
-	}
-	if len(missing) > 0 {
-		return nil, fmt.Errorf("env not set: %s (a running felek serve sees new env vars only after a restart)", strings.Join(missing, ", "))
-	}
-	return env, nil
 }

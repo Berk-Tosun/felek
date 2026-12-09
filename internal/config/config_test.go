@@ -223,3 +223,49 @@ func equal(a, b Skill) bool {
 	return a.Schedule == b.Schedule && a.Scripts.Network == b.Scripts.Network &&
 		slices.Equal(a.Scripts.Run, b.Scripts.Run) && slices.Equal(a.Context, b.Context) && slices.Equal(a.Scripts.Env, b.Scripts.Env)
 }
+
+func TestEnvFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	write(t, path, validGlobal)
+	write(t, filepath.Join(dir, ".env"), `# secrets
+FELEK_PLAIN=a=b:c
+export FELEK_EXPORTED = 2
+FELEK_QUOTED="with spaces"
+
+FELEK_SHELL=from file
+`)
+	t.Setenv("FELEK_SHELL", "from shell") // the environment felek runs in wins
+
+	g, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := g.Env([]string{"FELEK_PLAIN", "FELEK_EXPORTED", "FELEK_QUOTED", "FELEK_SHELL"})
+	want := []string{"FELEK_PLAIN=a=b:c", "FELEK_EXPORTED=2", "FELEK_QUOTED=with spaces", "FELEK_SHELL=from shell"}
+	if err != nil || !slices.Equal(env, want) {
+		t.Errorf("Env = %q, %v; want %q", env, err, want)
+	}
+	if _, err := g.Env([]string{"FELEK_UNSET_XYZ"}); err == nil || !strings.Contains(err.Error(), "env not set: FELEK_UNSET_XYZ (add it to "+filepath.Join(dir, ".env")) {
+		t.Errorf("unset: err = %v", err)
+	}
+
+	write(t, filepath.Join(dir, ".env"), "OK=1\nsk-secret-value\n")
+	_, err = Load(path)
+	if err == nil || !strings.Contains(err.Error(), ".env:2: want NAME=value") || strings.Contains(err.Error(), "sk-secret") {
+		t.Errorf("bad line: err = %v", err)
+	}
+}
+
+func TestNoEnvFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	write(t, path, validGlobal)
+	t.Setenv("FELEK_A", "1")
+	g, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env, err := g.Env([]string{"FELEK_A"}); err != nil || env[0] != "FELEK_A=1" {
+		t.Errorf("Env = %q, %v", env, err)
+	}
+}

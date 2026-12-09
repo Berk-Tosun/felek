@@ -60,17 +60,6 @@ func TestRunStderrHasItsOwnCap(t *testing.T) {
 	}
 }
 
-func TestHostEnv(t *testing.T) {
-	t.Setenv("FELEK_A", "1")
-	env, err := HostEnv([]string{"FELEK_A"})
-	if err != nil || len(env) != 1 || env[0] != "FELEK_A=1" {
-		t.Errorf("env=%v err=%v", env, err)
-	}
-	if _, err := HostEnv([]string{"FELEK_UNSET_XYZ"}); err == nil {
-		t.Error("expected error for unset var")
-	}
-}
-
 // countIfaces counts non-loopback interfaces in the command's network namespace.
 const countIfaces = `echo ifaces=$(tail -n +3 /proc/net/dev | grep -vc '^ *lo:')`
 
