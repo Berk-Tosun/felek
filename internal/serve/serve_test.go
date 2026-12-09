@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -345,5 +346,41 @@ func TestServeStops(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "felek serve started") {
 		t.Errorf("start not logged:\n%s", logs.String())
+	}
+}
+
+// sent records what a Messenger was asked to deliver.
+type sent struct {
+	mu    sync.Mutex
+	texts []string
+}
+
+func (m *sent) Deliver(_ context.Context, s skill.Skill, text string) ([]int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.texts = append(m.texts, s.Name+": "+text)
+	return []int64{1}, nil
+}
+
+func TestNotifyConfigError(t *testing.T) {
+	srv, root, _, _ := daemon(t)
+	broken := addSkill(t, root, "broken", "schedule: [\n")
+	noTopic := addSkill(t, root, "notopic", "schedule: [\n")
+	if err := broken.SetChannel(skill.Channel{TopicID: 7}); err != nil {
+		t.Fatal(err)
+	}
+	m := &sent{}
+	g, err := config.Load(filepath.Join(root, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sk := range []skill.Skill{broken, noTopic} {
+		_, err := g.LoadSkill(sk.Dir)
+		srv.notify(context.Background(), m, sk, err)
+		srv.notify(context.Background(), nil, sk, err) // no telegram: nothing to send with
+	}
+	srv.runs.Wait()
+	if len(m.texts) != 1 || !strings.HasPrefix(m.texts[0], "broken: ⚠️ broken is not scheduled until its config is fixed: felek/config.yaml: ") {
+		t.Errorf("sent = %q", m.texts)
 	}
 }

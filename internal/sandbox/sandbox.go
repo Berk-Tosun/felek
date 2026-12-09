@@ -152,7 +152,7 @@ func HostEnv(names []string) ([]string, error) {
 		env = append(env, n+"="+v)
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("env not set: %s", strings.Join(missing, ", "))
+		return nil, fmt.Errorf("env not set: %s (a running felek serve sees new env vars only after a restart)", strings.Join(missing, ", "))
 	}
 	return env, nil
 }

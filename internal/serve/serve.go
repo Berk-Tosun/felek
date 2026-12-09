@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -120,6 +121,9 @@ func (s *Server) tick(ctx context.Context, last, now time.Time) {
 	}
 	for _, sk := range skills {
 		cfg, err := g.LoadSkill(sk.Dir)
+		if err != nil && err.Error() != s.errs[sk.Name] {
+			s.notify(ctx, r.Messengers[config.OutputTelegram], sk, err)
+		}
 		if s.report(sk.Name, err) || cfg.Schedule == "" {
 			continue
 		}
@@ -128,6 +132,22 @@ func (s *Server) tick(ctx context.Context, last, now time.Time) {
 			s.start(ctx, r, sk)
 		}
 	}
+}
+
+// notify posts a skill's new config error to its topic: the skill is not scheduled until it is
+// fixed, so without a word it would just go quiet. Skipped without telegram (m is nil) or when
+// the skill has no topic yet.
+func (s *Server) notify(ctx context.Context, m runner.Messenger, sk skill.Skill, err error) {
+	if c, cerr := sk.Channel(); m == nil || cerr != nil || c.TopicID == 0 {
+		return
+	}
+	text := fmt.Sprintf("⚠️ %s is not scheduled until its config is fixed: %s",
+		sk.Name, strings.ReplaceAll(err.Error(), sk.Dir+string(filepath.Separator), ""))
+	s.runs.Go(func() {
+		if _, err := m.Deliver(ctx, sk, text); err != nil {
+			s.log.Warn("config error not sent", "skill", sk.Name, "err", err)
+		}
+	})
 }
 
 // report logs err when it differs from the last one logged for source, and reports whether

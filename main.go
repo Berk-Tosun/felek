@@ -168,6 +168,9 @@ func cmdAdd(configPath, skillPath string, stdout io.Writer, now time.Time) error
 		when = fmt.Sprintf(" (%s, next %s)", cfg.Schedule, sched.Next(now).Format("2006-01-02 15:04"))
 	}
 	fmt.Fprintf(stdout, "added %s: %s%s\n", s.Name, s.Dir, when)
+	if w := serveWarning(g, []skill.Skill{s}); w != "" {
+		fmt.Fprintln(stdout, "warning:", w)
+	}
 	return nil
 }
 

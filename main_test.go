@@ -236,8 +236,10 @@ func TestCLIAddRemove(t *testing.T) {
 	if code != 0 || !strings.HasPrefix(stdout, "added news: "+s.Dir+" (0 7 * * *, next ") {
 		t.Fatalf("add: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
-	if code, _, _ := cliRun(t, "--config", h.config, "add", s.Dir); code != 0 {
-		t.Error("adding again must be a no-op")
+	assertContains(t, stdout, "\nwarning: felek serve is not running")
+	serving(t, h.config)
+	if code, stdout, _ := cliRun(t, "--config", h.config, "add", s.Dir); code != 0 || strings.Contains(stdout, "warning") {
+		t.Errorf("adding again must be a no-op, with serve running no warning: exit %d, stdout %q", code, stdout)
 	}
 	assertContains(t, line(t, ls(t, h.config), "news"), "0 7 * * *")
 

@@ -12,8 +12,9 @@ import (
 
 const pollTimeout = 30 * time.Second
 
-// poll long-polls the Messenger and appends Feedback. Telegram keeps unconfirmed updates, so
-// felek needs no stored offset: whatever arrived while it was down is delivered on start.
+// poll long-polls the Messenger and appends Feedback. Telegram keeps unconfirmed updates for
+// 24 hours, so felek needs no stored offset: whatever arrived in the last 24 hours while it was
+// down is delivered on start; older replies are lost.
 func (s *Server) poll(ctx context.Context) {
 	var offset int64
 	backoff := time.Second
