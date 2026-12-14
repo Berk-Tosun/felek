@@ -23,14 +23,26 @@ felek is designed to tackle scheduled, async tasks. felek is complementary to ag
 
 ## Install
 
+> [!NOTE]
+> Current versions are **Linux only**. Support for macOS and Windows is planned on our [roadmap](ROADMAP.md).
+
+On Linux, scripts run sandboxed with bubblewrap.
+
+1. [Download the latest single-file binary](https://github.com/Berk-Tosun/felek/releases)
+2. install the `bubblewrap` package (`apt install bubblewrap`, `dnf install bubblewrap`, `pacman -S bubblewrap`).
+3. Set up [the global config](#global-configfelekconfigyaml) 
+4. For delivery to your phone, [Telegram](#telegram-setup). 
+
+See example in the next section for a walkthrough.
+
+### Alternatively Build from Source
+
 Needs Go 1.27+. `CGO_ENABLED=0` builds a static binary that runs on any Linux.
 
 ```sh
 CGO_ENABLED=0 go install github.com/Berk-Tosun/felek@latest
 felek version
 ```
-
-On Linux, scripts run sandboxed with bubblewrap: install the `bubblewrap` package (`apt install bubblewrap`, `dnf install bubblewrap`, `pacman -S bubblewrap`). Then set up [the global config](#global-configfelekconfigyaml) and, for delivery to your phone, [Telegram](#telegram-setup). See example in the next section for a walkthrough.
 
 ## Example (Get Started)
 
