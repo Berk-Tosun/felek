@@ -68,7 +68,7 @@ track-concerts/
 ```
 
 **On my home server**:
-1. Transfer the newly created files to the home server (best to have a computer running 24/7 for scheduled tasks, not necessary)
+1. Transfer the newly created files to the home server (best to have a computer running 24/7 for scheduled tasks, not necessary). The workflow here is flexible and up to you, I prefer doing my development in my laptop. If you are sticking with this example, I recommend using `rsync` for file transfers between your server and development environment.
 2. [Install felek](#install)
 3. Set up [LLM access](#global-configfelekconfigyaml) and [Telegram](#telegram-setup)
 4. Add `track-concerts/felek/config.yaml`:
@@ -79,7 +79,7 @@ track-concerts/
      network: true
    ```
 5. Add the skill: `felek add track-concerts`
-6. Run `felek serve`
+6. Run `nohup felek serve &`: it keeps running after I close the terminal, and its log goes to `nohup.out`
 
 **On my mobile**:
 1. Every day I receive my report in Telegram, in the `track-concerts` topic
@@ -212,9 +212,9 @@ felek reads it with the config, so `felek serve` picks up a change within a minu
 #### Telegram setup
 
 1. **Bot**: message [@BotFather](https://t.me/BotFather), send `/newbot` and copy the token it gives you. Add it to `~/.config/felek/.env` as `TELEGRAM_BOT_TOKEN=...` (see [Secrets](#secrets)).
-2. **Group**: create a private group, open its settings and enable Topics.
-3. **Bot in the group**: add the bot and make it an admin with "Manage Topics".
-4. **`chat_id`**: send any message in the group, then look up the group's id (a negative number, starting with `-100`):
+2. **Group**: create a new group (phone: compose icon → New Group; desktop: ☰ → New Group) and add your bot as its member. New groups are private by default. Then enable Topics: open the group, tap its name → Edit (desktop: ⋮ → Manage group) → Topics.
+3. **Bot as admin**: in the same screen, Administrators → Add Admin → your bot, with "Manage Topics" on.
+4. **`chat_id`**: send any message in the group, then look up the group's id (a negative number, starting with `-100`). 
    ```sh
    curl -s "https://api.telegram.org/bot<token>/getUpdates" | grep -o '"chat":{"id":-[0-9]*'
    ```
