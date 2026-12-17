@@ -1,7 +1,7 @@
 # felek - Tame your personal assistant for recurring tasks
 
 <p align="center">
-  <img src="assets/felek_summary.jpeg" alt="Project Summary as Example">
+  <img src="assets/felek_summary.jpeg" alt="Project Summary as Example" width="600">
 </p>
 
 This diagram visualizes [our getting started example below](#example-get-started).
