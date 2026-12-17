@@ -1,5 +1,11 @@
 # felek - Tame your personal assistant for recurring tasks
 
+<p align="center">
+  <img src="assets/felek_summary.jpeg" alt="Project Summary as Example" width="400">
+</p>
+
+This diagram visualizes [our getting started example below](#example-get-started).
+
 ## Motivation
 
 felek is a skill runner that allows you to continuously improve your agentic skills. While using your skills, you refine them until they do exactly what you want. No one can perfectly describe a skill the first time; it requires iterations. felek makes the process easy and straightforward.
@@ -28,7 +34,10 @@ felek is designed to tackle scheduled, async tasks. felek is complementary to ag
 
 On Linux, scripts run sandboxed with bubblewrap.
 
-1. [Download the latest single-file binary](https://github.com/Berk-Tosun/felek/releases)
+1. [Download the latest single-file binary](https://github.com/Berk-Tosun/felek/releases) for your architecture and make it executable:
+   ```sh
+   chmod +x /path/to/felek
+   ```
 2. install the `bubblewrap` package (`apt install bubblewrap`, `dnf install bubblewrap`, `pacman -S bubblewrap`).
 3. Set up [the global config](#global-configfelekconfigyaml) 
 4. For delivery to your phone, [Telegram](#telegram-setup). 
@@ -251,7 +260,7 @@ Most recurring tasks pick a few items out of many: concerts, news, entries. With
 {"title": "Iron Maiden", "url": "https://...", "text": "Friday, Paris", "venue": "..."}
 ```
 
-`title` is required; `text` is what you get if the item is kept (a preview, say); other fields are flexible and for the LLM only. The model only decides to keep or skip, with a reason, and felek writes the message: the kept items, then the skipped ones, one line each (collapsed in Telegram):
+`title` and `text` fields are required. `text` is what you get if the item is kept (a preview, say); other fields are flexible and for the LLM only. The model only decides to keep or skip, with a reason, and felek writes the message: the kept items, then the skipped ones, one line each (collapsed in Telegram):
 
 ```
 #1 **Iron Maiden**
@@ -262,7 +271,13 @@ Friday, Paris
 > #2 Celine Dion · pop
 ```
 
-So you can correct both kinds of mistakes. Reply `-1` (should not be here) or `+2` (should be), optionally with a note: `+2, she covers AC/DC now`. Items you don't mention count as correct, and `felek ls --cm` shows precision and recall over the runs in `felek/runs/`. A `quiet` run that sent nothing and got no feedback is the exception: you never saw its items, so they count as unseen.
+This way you can correct all error kinds, both False Positive and False Negatives. In your feedback, use following:
+
+`-1` (bad result, should have been skipped)
+
+`+2` (bad result, should have been included), optionally with a note: `+2, she covers AC/DC now`.
+
+Items you don't mention count as correct, and `felek ls --cm` shows [precision and recall](https://en.wikipedia.org/wiki/Precision_and_recall) over the runs in `felek/runs/`. A `quiet` run that sent nothing and got no feedback is the exception: you never saw its items, so they count as unseen.
 
 ## The Project Name - felek
 
