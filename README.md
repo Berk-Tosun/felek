@@ -194,7 +194,7 @@ defaults:                          # any per-skill setting; a skill's own config
 
 #### Secrets
 
-Keys and tokens never go in `config.yaml`. It only names environment variables (`api_key_env`, `token_env`, and a skill's `scripts.env`); put their values in `~/.config/felek/.env`, next to the config, one per line:
+Keys and tokens never go in `config.yaml`, so you can share or commit your config and skills safely. It only names environment variables (`api_key_env`, `token_env`, and a skill's `scripts.env`); put their values in `~/.config/felek/.env`, next to the config, one per line:
 
 ```sh
 OPENROUTER_API_KEY=sk-or-...
