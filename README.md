@@ -84,7 +84,10 @@ track-concerts/
      network: true
    ```
 5. Add the skill: `felek add track-concerts`
-6. Start `felek serve` [as a daemon](#run-felek-serve-as-a-daemon), so it keeps running after I log out and starts again on reboot
+6. Run `nohup felek serve &`: it keeps running after I close the terminal, and its log goes to `nohup.out`
+
+>[!TIP]
+> See [daemonization](#run-felek-serve-as-a-daemon) once you are sold and commit to felek for long term use.
 
 **On my mobile**:
 1. Every day I receive my report in Telegram, in the `track-concerts` topic
