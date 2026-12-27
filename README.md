@@ -41,6 +41,7 @@ On Linux, scripts run sandboxed with bubblewrap.
 2. install the `bubblewrap` package (`apt install bubblewrap`, `dnf install bubblewrap`, `pacman -S bubblewrap`).
 3. Set up [the global config](#global-configfelekconfigyaml) 
 4. For delivery to your phone, [set up Telegram](#telegram-setup). 
+5. For scheduled runs, [run `felek serve` as a daemon](#run-felek-serve-as-a-daemon).
 
 See example in the next section for a walkthrough.
 
@@ -71,7 +72,7 @@ track-concerts/
 1. Transfer the newly created files to the home server (best to have a computer running 24/7 for scheduled tasks, not necessary).
 
 > [!TIP]
-> The workflow is flexible and up to you, I prefer doing development in my laptop. If you are sticking with this example, I recommend using `rsync` for file transfers between your server and development environment.
+> The workflow is flexible and up to you, I prefer doing development in my laptop. I deploy it in my server as I have tasks that run at midnight, when my laptop is off. Deploying in a server also guarantees that the feedback will be collected properly, for example telegram imposes a 24hour rule. If you are sticking with this example, I recommend using `rsync` for file transfers between your server and development environment.
 
 2. [Install felek](#install)
 3. Set up [LLM access](#global-configfelekconfigyaml) and [Telegram](#telegram-setup)
@@ -83,7 +84,7 @@ track-concerts/
      network: true
    ```
 5. Add the skill: `felek add track-concerts`
-6. Run `nohup felek serve &`: it keeps running after I close the terminal, and its log goes to `nohup.out`
+6. Start `felek serve` [as a daemon](#run-felek-serve-as-a-daemon), so it keeps running after I log out and starts again on reboot
 
 **On my mobile**:
 1. Every day I receive my report in Telegram, in the `track-concerts` topic
@@ -282,6 +283,38 @@ This way you can correct all error kinds, both False Positive and False Negative
 `+2` (bad result, should have been included), optionally with a note: `+2, she covers AC/DC now`.
 
 Items you don't mention count as correct, and `felek ls --cm` shows [precision and recall](https://en.wikipedia.org/wiki/Precision_and_recall) over the runs in `felek/runs/`. A `quiet` run that sent nothing and got no feedback is the exception: you never saw its items, so they count as unseen.
+
+## Run `felek serve` as a daemon
+
+Schedules fire and feedback is collected only while `felek serve` runs. A systemd user service keeps it running: it restarts after a crash, starts on boot and needs no root. Save as `~/.config/systemd/user/felek.service`:
+
+```ini
+[Unit]
+Description=felek serve
+
+[Service]
+ExecStart=%h/.local/bin/felek serve
+Restart=on-failure
+RestartSec=1min
+# a run interrupted by a stop still sends its ❌ message; give it time
+TimeoutStopSec=3min
+
+[Install]
+WantedBy=default.target
+```
+
+`%h` is your home directory; point `ExecStart` at wherever your `felek` binary is (`go install` puts it in `~/go/bin`). For a config elsewhere, add `--config /path/to/config.yaml` before `serve`.
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now felek   # start now and on every login
+loginctl enable-linger                # keep it running when you are logged out, and start at boot
+journalctl --user -u felek -f         # follow its log
+```
+
+Edits to `config.yaml`, `.env` and skills apply within a minute, no restart needed; restart only after replacing the binary: `systemctl --user restart felek`. On stop, a run in progress is cancelled and reported as `❌ <skill> failed: interrupted (felek stopped)`. `felek ls` warns when no `serve` is running.
+
+No systemd? `nohup felek serve >> ~/felek.log 2>&1 &` keeps it running after you close the terminal, but not across reboots.
 
 ## The Project Name - felek
 
