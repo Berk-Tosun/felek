@@ -68,7 +68,11 @@ track-concerts/
 ```
 
 **On my home server**:
-1. Transfer the newly created files to the home server (best to have a computer running 24/7 for scheduled tasks, not necessary). The workflow here is flexible and up to you, I prefer doing my development in my laptop. If you are sticking with this example, I recommend using `rsync` for file transfers between your server and development environment.
+1. Transfer the newly created files to the home server (best to have a computer running 24/7 for scheduled tasks, not necessary).
+
+> [!TIP]
+> The workflow is flexible and up to you, I prefer doing development in my laptop. If you are sticking with this example, I recommend using `rsync` for file transfers between your server and development environment.
+
 2. [Install felek](#install)
 3. Set up [LLM access](#global-configfelekconfigyaml) and [Telegram](#telegram-setup)
 4. Add `track-concerts/felek/config.yaml`:
