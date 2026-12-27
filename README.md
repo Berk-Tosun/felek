@@ -40,7 +40,7 @@ On Linux, scripts run sandboxed with bubblewrap.
    ```
 2. install the `bubblewrap` package (`apt install bubblewrap`, `dnf install bubblewrap`, `pacman -S bubblewrap`).
 3. Set up [the global config](#global-configfelekconfigyaml) 
-4. For delivery to your phone, [Telegram](#telegram-setup). 
+4. For delivery to your phone, [set up Telegram](#telegram-setup). 
 
 See example in the next section for a walkthrough.
 
